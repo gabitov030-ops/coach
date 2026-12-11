@@ -1,0 +1,268 @@
+// Единый HTTP-клиент Coach.
+// Все сервисы ходят через него: он добавляет токен, обрабатывает 401,
+// таймауты и приводит сообщения об ошибках к понятному виду.
+
+import { API_BASE_URL } from '@/config/api'
+
+import { clearAccessToken, getAccessToken } from './token-storage'
+
+export class ApiError extends Error {
+  status: number
+  details: unknown
+
+  constructor(message: string, status = 0, details: unknown = null) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.details = details
+  }
+}
+
+type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+
+export type ApiRequestOptions = {
+  method?: HttpMethod
+  body?: unknown
+  headers?: Record<string, string>
+  /** Добавлять ли access-токен. Для /auth/login и /auth/register — false. */
+  auth?: boolean
+  timeoutMs?: number
+  signal?: AbortSignal
+}
+
+// Обработчик истёкшей сессии. Регистрируется из AuthProvider.
+let unauthorizedHandler: (() => void) | null = null
+
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler
+}
+
+const NETWORK_ERROR_MESSAGE =
+  'Не удалось подключиться к серверу Coach. Проверь Wi-Fi и запущен ли backend.'
+const TIMEOUT_ERROR_MESSAGE =
+  'Сервер Coach не ответил вовремя. Попробуй ещё раз.'
+
+function extractErrorMessage(data: unknown, status: number): string {
+  if (typeof data === 'string' && data.trim().length > 0) {
+    return data
+  }
+
+  if (data && typeof data === 'object' && 'detail' in data) {
+    const detail = (data as { detail: unknown }).detail
+
+    if (typeof detail === 'string' && detail.trim().length > 0) {
+      return translateServerMessage(detail)
+    }
+
+    if (Array.isArray(detail)) {
+      const messages = detail
+        .map((item) => {
+          if (typeof item === 'string') {
+            return item
+          }
+
+          if (item && typeof item === 'object' && 'msg' in item) {
+            return String((item as { msg: unknown }).msg)
+          }
+
+          return ''
+        })
+        .filter(Boolean)
+
+      if (messages.length > 0) {
+        return messages.join('\n')
+      }
+    }
+  }
+
+  if (status === 401) {
+    return 'Сессия истекла. Войди в аккаунт снова.'
+  }
+
+  if (status === 403) {
+    return 'Недостаточно прав для этого действия.'
+  }
+
+  if (status === 404) {
+    return 'Данные не найдены.'
+  }
+
+  if (status === 409) {
+    return 'Такая запись уже существует.'
+  }
+
+  if (status === 422) {
+    return 'Проверь правильность заполнения полей.'
+  }
+
+  if (status >= 500) {
+    return 'Сервер Coach временно недоступен. Попробуй позже.'
+  }
+
+  return `Не удалось выполнить запрос (${status}).`
+}
+
+// Самые частые английские сообщения backend переводим на русский.
+function translateServerMessage(message: string): string {
+  const normalized = message.trim()
+
+  const dictionary: Record<string, string> = {
+    'Could not validate credentials':
+      'Сессия истекла. Войди в аккаунт снова.',
+    'Incorrect email or password': 'Неверный email или пароль.',
+    'Invalid email or password': 'Неверный email или пароль.',
+    'Email already registered':
+      'Пользователь с таким email уже зарегистрирован.',
+    'Nickname or email already exists':
+      'Такой никнейм или email уже заняты.',
+    'User not found': 'Пользователь не найден.',
+    'Current password is incorrect': 'Текущий пароль указан неверно.',
+    'New password must be different':
+      'Новый пароль должен отличаться от текущего.',
+    'Passwords do not match': 'Пароли не совпадают.',
+    'Food not found': 'Продукт не найден.',
+    'Nutrition entry not found': 'Запись дневника не найдена.',
+    'Calendar event not found': 'Запланированная тренировка не найдена.',
+    'Workout day not found': 'Тренировочный день не найден.',
+    'Workout session not found': 'Тренировка не найдена.',
+    'No fields to update': 'Нет данных для сохранения.',
+    'Date must be in YYYY-MM-DD format':
+      'Дата должна быть в формате ГГГГ-ММ-ДД.',
+  }
+
+  return dictionary[normalized] ?? normalized
+}
+
+function combineSignals(
+  controller: AbortController,
+  externalSignal?: AbortSignal,
+) {
+  if (!externalSignal) {
+    return () => undefined
+  }
+
+  const abort = () => controller.abort()
+
+  if (externalSignal.aborted) {
+    abort()
+    return () => undefined
+  }
+
+  externalSignal.addEventListener('abort', abort)
+
+  return () => externalSignal.removeEventListener('abort', abort)
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: ApiRequestOptions = {},
+): Promise<T> {
+  const {
+    method = 'GET',
+    body,
+    headers = {},
+    auth = true,
+    timeoutMs = 20_000,
+    signal,
+  } = options
+
+  const token = auth ? await getAccessToken() : null
+  const isFormData =
+    typeof FormData !== 'undefined' && body instanceof FormData
+
+  const controller = new AbortController()
+  const removeExternalListener = combineSignals(controller, signal)
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
+
+  let response: Response
+
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      method,
+      headers: {
+        Accept: 'application/json',
+        ...(body !== undefined && !isFormData
+          ? { 'Content-Type': 'application/json' }
+          : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...headers,
+      },
+      body:
+        body === undefined
+          ? undefined
+          : isFormData
+            ? (body as FormData)
+            : JSON.stringify(body),
+      signal: controller.signal,
+    })
+  } catch (error) {
+    if (controller.signal.aborted && !signal?.aborted) {
+      throw new ApiError(TIMEOUT_ERROR_MESSAGE, 0)
+    }
+
+    if (signal?.aborted) {
+      throw new ApiError('Запрос отменён.', 0)
+    }
+
+    throw new ApiError(NETWORK_ERROR_MESSAGE, 0, error)
+  } finally {
+    clearTimeout(timeoutId)
+    removeExternalListener()
+  }
+
+  // Истёкший токен сразу очищаем, чтобы приложение вернулось на экран входа.
+  if (response.status === 401 && auth) {
+    await clearAccessToken()
+    unauthorizedHandler?.()
+  }
+
+  const contentType = response.headers.get('content-type') ?? ''
+  let data: unknown = null
+
+  if (response.status !== 204) {
+    if (contentType.includes('application/json')) {
+      data = await response.json().catch(() => null)
+    } else {
+      const text = await response.text().catch(() => '')
+      data = text.length > 0 ? text : null
+    }
+  }
+
+  if (!response.ok) {
+    throw new ApiError(
+      extractErrorMessage(data, response.status),
+      response.status,
+      data,
+    )
+  }
+
+  return data as T
+}
+
+export const api = {
+  get: <T>(path: string, options?: Omit<ApiRequestOptions, 'method' | 'body'>) =>
+    apiRequest<T>(path, { ...options, method: 'GET' }),
+
+  post: <T>(
+    path: string,
+    body?: unknown,
+    options?: Omit<ApiRequestOptions, 'method' | 'body'>,
+  ) => apiRequest<T>(path, { ...options, method: 'POST', body }),
+
+  put: <T>(
+    path: string,
+    body?: unknown,
+    options?: Omit<ApiRequestOptions, 'method' | 'body'>,
+  ) => apiRequest<T>(path, { ...options, method: 'PUT', body }),
+
+  patch: <T>(
+    path: string,
+    body?: unknown,
+    options?: Omit<ApiRequestOptions, 'method' | 'body'>,
+  ) => apiRequest<T>(path, { ...options, method: 'PATCH', body }),
+
+  delete: <T>(
+    path: string,
+    options?: Omit<ApiRequestOptions, 'method' | 'body'>,
+  ) => apiRequest<T>(path, { ...options, method: 'DELETE' }),
+}

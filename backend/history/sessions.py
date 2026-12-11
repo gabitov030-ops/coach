@@ -319,6 +319,76 @@ def get_recent_workout_sessions(
 # 3. ПОЛУЧЕНИЕ КОНКРЕТНОЙ ТРЕНИРОВКИ
 # ============================================
 
+# Возвращаем незавершённую тренировку пользователя или null.
+@router.get("/sessions/active")
+def get_active_workout_session(
+    current_user: dict = Depends(get_current_user)
+):
+    user_id = current_user["id"]
+
+    with get_connection() as connection:
+        session = connection.execute(
+            """
+            SELECT
+                ws.id,
+                ws.program_id,
+                ws.day_id,
+                ws.started_at,
+                ws.finished_at,
+                ws.status,
+
+                wp.name AS program_name,
+                wd.name AS day_name,
+
+                CAST(
+                    (julianday(COALESCE(ws.finished_at, CURRENT_TIMESTAMP)) -
+                     julianday(ws.started_at)) * 86400
+                    AS INTEGER
+                ) AS duration_seconds,
+
+                (
+                    SELECT COUNT(*)
+                    FROM workout_session_exercises wse
+                    WHERE wse.session_id = ws.id
+                ) AS exercise_count,
+
+                (
+                    SELECT COUNT(*)
+                    FROM workout_sets wset
+                    JOIN workout_session_exercises wse
+                        ON wset.session_exercise_id = wse.id
+                    WHERE wse.session_id = ws.id
+                      AND wset.is_completed = 1
+                ) AS completed_sets
+
+            FROM workout_sessions ws
+
+            LEFT JOIN workout_programs wp
+                ON ws.program_id = wp.id
+
+            LEFT JOIN workout_days wd
+                ON ws.day_id = wd.id
+
+            WHERE ws.user_id = ?
+              AND ws.status = 'active'
+
+            ORDER BY ws.started_at DESC
+            LIMIT 1
+            """,
+            (user_id,)
+        ).fetchone()
+
+    if session is None:
+        return None
+
+    result = dict(session)
+    duration = max(0, result["duration_seconds"] or 0)
+    result["duration_seconds"] = duration
+    result["duration_formatted"] = format_duration(duration)
+
+    return result
+
+
 @router.get("/sessions/{session_id:int}")
 def get_workout_session(
     session_id: int,

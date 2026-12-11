@@ -1,117 +1,136 @@
+// Корневой layout Coach: тема, кэш запросов и авторизация.
 
-import { useColorScheme } from 'react-native'
-
+import { QueryClientProvider } from '@tanstack/react-query'
 import {
-    DarkTheme,
-    DefaultTheme,
-    Stack,
-    ThemeProvider,
+  DarkTheme,
+  DefaultTheme,
+  Stack,
+  ThemeProvider as RouterThemeProvider,
 } from 'expo-router'
-
 import * as SplashScreen from 'expo-splash-screen'
+import { StatusBar } from 'expo-status-bar'
+import { useMemo } from 'react'
+import { ActivityIndicator, StyleSheet, View } from 'react-native'
+import { SafeAreaProvider } from 'react-native-safe-area-context'
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon'
 import AuthScreen from '@/components/auth-screen'
-
+import { AppText } from '@/components/ui'
 import {
-    AuthProvider,
-    useAuth,
+  AuthProvider,
+  useAuth,
 } from '@/contexts/auth-context'
+import { queryClient } from '@/lib/query-client'
+import { ThemeProvider, useTheme } from '@/theme'
 
-import {
-    ActivityIndicator,
-    StyleSheet,
-    Text,
-    View,
-} from 'react-native'
+// Не прячем системную заставку до первого кадра приложения.
+void SplashScreen.preventAutoHideAsync().catch(() => {
+  // На web нативной заставки нет.
+})
 
-// Сохраняем системную заставку до готовности приложения.
-void SplashScreen.preventAutoHideAsync()
+function RootNavigator() {
+  const theme = useTheme()
+  const { user, isLoading, setAuthenticatedUser } = useAuth()
 
-// Основная часть приложения.
-function AppContent() {
-  const {
-    user,
-    isLoading,
-    setAuthenticatedUser,
-  } = useAuth()
+  const navigationTheme = useMemo(() => {
+    const baseTheme = theme.isDark ? DarkTheme : DefaultTheme
 
-  // Проверка авторизации при запуске.
-  if (isLoading) {
-    return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#A78BFA" />
-        <Text style={styles.loadingText}>
-          Загружаем Coach...
-        </Text>
-      </View>
-    )
-  }
+    return {
+      ...baseTheme,
+      colors: {
+        ...baseTheme.colors,
+        primary: theme.colors.accent,
+        background: theme.colors.background,
+        card: theme.colors.surface,
+        text: theme.colors.text,
+        border: theme.colors.border,
+        notification: theme.colors.danger,
+      },
+    }
+  }, [theme])
 
-  // Если пользователь не авторизован — показываем вход.
-  if (!user) {
-    return (
-      <AuthScreen
-        onAuthenticated={setAuthenticatedUser}
-      />
-    )
-  }
-
-  // Навигация авторизованного пользователя.
   return (
-    <Stack
-      screenOptions={{
-        headerShown: false,
-        contentStyle: {
-          backgroundColor: '#0B0B12',
-        },
-      }}
-    >
-      <Stack.Screen name="(tabs)" />
-      <Stack.Screen
-        name="active-workout"
-        options={{
-          gestureEnabled: true,
-        }}
-      />
-    </Stack>
+    <RouterThemeProvider value={navigationTheme}>
+      <StatusBar style={theme.isDark ? 'light' : 'dark'} />
+
+      <AnimatedSplashOverlay />
+
+      {isLoading ? (
+        <View
+          style={[
+            styles.loading,
+            { backgroundColor: theme.colors.background },
+          ]}
+        >
+          <View
+            style={[
+              styles.loadingLogo,
+              { backgroundColor: theme.colors.accent },
+            ]}
+          >
+            <AppText style={styles.loadingLogoText}>C</AppText>
+          </View>
+
+          <ActivityIndicator color={theme.colors.accent} />
+
+          <AppText variant="caption" tone="muted">
+            Загружаем Coach…
+          </AppText>
+        </View>
+      ) : !user ? (
+        <AuthScreen onAuthenticated={setAuthenticatedUser} />
+      ) : (
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            contentStyle: { backgroundColor: theme.colors.background },
+            animation: 'slide_from_right',
+          }}
+        >
+          <Stack.Screen name="(tabs)" />
+          <Stack.Screen
+            name="active-workout"
+            options={{ gestureEnabled: false }}
+          />
+        </Stack>
+      )}
+    </RouterThemeProvider>
   )
 }
 
-// Корневой экран Coach.
 export default function RootLayout() {
-  const colorScheme = useColorScheme()
-
   return (
-    <ThemeProvider
-      value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}
-    >
-      <AuthProvider>
-        <View style={styles.container}>
-          <AnimatedSplashOverlay />
-          <AppContent />
-        </View>
-      </AuthProvider>
-    </ThemeProvider>
+    <SafeAreaProvider>
+      <ThemeProvider>
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider>
+            <RootNavigator />
+          </AuthProvider>
+        </QueryClientProvider>
+      </ThemeProvider>
+    </SafeAreaProvider>
   )
 }
 
 const styles = StyleSheet.create({
-  container: {
+  loading: {
     flex: 1,
-    backgroundColor: '#0B0B12',
-  },
-
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#0B0B12',
+    justifyContent: 'center',
+    gap: 16,
   },
-
-  loadingText: {
-    color: '#9292A5',
-    fontSize: 14,
-    marginTop: 16,
+  loadingLogo: {
+    width: 64,
+    height: 64,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  loadingLogoText: {
+    color: '#FFFFFF',
+    fontSize: 38,
+    fontWeight: '800',
+    marginTop: -4,
   },
 })

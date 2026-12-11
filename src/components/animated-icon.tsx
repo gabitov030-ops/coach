@@ -1,148 +1,123 @@
-import { Image } from 'expo-image';
-import * as SplashScreen from 'expo-splash-screen';
-import { useState } from 'react';
-import { Dimensions, StyleSheet, View } from 'react-native';
-import Animated, { Easing, Keyframe } from 'react-native-reanimated';
-import { scheduleOnRN } from 'react-native-worklets';
+// Брендовая заставка Coach.
+// Показывается поверх приложения, пока восстанавливается сессия.
 
-const INITIAL_SCALE_FACTOR = Dimensions.get('screen').height / 90;
-const DURATION = 600;
+import * as SplashScreen from 'expo-splash-screen'
+import { useEffect, useRef, useState } from 'react'
+import {
+  Animated,
+  Easing,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native'
+
+import { useTheme } from '@/theme'
 
 export function AnimatedSplashOverlay() {
-  const [animate, setAnimate] = useState(false);
-  const [visible, setVisible] = useState(true);
+  const theme = useTheme()
+  const [visible, setVisible] = useState(true)
+  const opacity = useRef(new Animated.Value(1)).current
+  const scale = useRef(new Animated.Value(0.94)).current
 
-  if (!visible) return null;
+  useEffect(() => {
+    SplashScreen.hideAsync().catch(() => {
+      // На web нативной заставки нет.
+    })
 
-  const splashKeyframe = new Keyframe({
-    0: {
-      transform: [{ scale: 1 }],
-      opacity: 1,
-    },
-    20: {
-      opacity: 1,
-    },
-    70: {
-      opacity: 0,
-      easing: Easing.elastic(0.7),
-    },
-    100: {
-      opacity: 0,
-      transform: [{ scale: 1 }],
-      easing: Easing.elastic(0.7),
-    },
-  });
+    Animated.sequence([
+      Animated.timing(scale, {
+        toValue: 1,
+        duration: 420,
+        easing: Easing.out(Easing.back(1.4)),
+        useNativeDriver: true,
+      }),
+      Animated.delay(420),
+      Animated.timing(opacity, {
+        toValue: 0,
+        duration: 320,
+        easing: Easing.inOut(Easing.quad),
+        useNativeDriver: true,
+      }),
+    ]).start(({ finished }) => {
+      if (finished) {
+        setVisible(false)
+      }
+    })
+  }, [opacity, scale])
 
-  const image = <Image style={styles.image} source={require('@/assets/images/expo-logo.png')} />;
+  if (!visible) {
+    return null
+  }
 
-  return animate ? (
-    <Animated.View
-      entering={splashKeyframe.duration(DURATION).withCallback((finished) => {
-        'worklet';
-        if (finished) {
-          scheduleOnRN(setVisible, false);
-        }
-      })}
-      style={styles.splashOverlay}>
-      {image}
-    </Animated.View>
-  ) : (
-    <View
-      onLayout={() => {
-        SplashScreen.hideAsync().finally(() => {
-          setAnimate(true);
-        });
-      }}
-      style={styles.splashOverlay}>
-      {image}
-    </View>
-  );
-}
-
-const keyframe = new Keyframe({
-  0: {
-    transform: [{ scale: INITIAL_SCALE_FACTOR }],
-  },
-  100: {
-    transform: [{ scale: 1 }],
-    easing: Easing.elastic(0.7),
-  },
-});
-
-const logoKeyframe = new Keyframe({
-  0: {
-    transform: [{ scale: 1.3 }],
-    opacity: 0,
-  },
-  40: {
-    transform: [{ scale: 1.3 }],
-    opacity: 0,
-    easing: Easing.elastic(0.7),
-  },
-  100: {
-    opacity: 1,
-    transform: [{ scale: 1 }],
-    easing: Easing.elastic(0.7),
-  },
-});
-
-const glowKeyframe = new Keyframe({
-  0: {
-    transform: [{ rotateZ: '0deg' }],
-  },
-  100: {
-    transform: [{ rotateZ: '7200deg' }],
-  },
-});
-
-export function AnimatedIcon() {
   return (
-    <View style={styles.iconContainer}>
-      <Animated.View entering={glowKeyframe.duration(60 * 1000 * 4)} style={styles.glow}>
-        <Image style={styles.glow} source={require('@/assets/images/logo-glow.png')} />
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        styles.overlay,
+        { backgroundColor: theme.colors.background, opacity },
+      ]}
+    >
+      <Animated.View
+        style={[
+          styles.logo,
+          {
+            backgroundColor: theme.colors.accent,
+            transform: [{ scale }],
+          },
+        ]}
+      >
+        <Text style={styles.logoText}>C</Text>
       </Animated.View>
 
-      <Animated.View entering={keyframe.duration(DURATION)} style={styles.background} />
-      <Animated.View style={styles.imageContainer} entering={logoKeyframe.duration(DURATION)}>
-        <Image style={styles.image} source={require('@/assets/images/expo-logo.png')} />
-      </Animated.View>
-    </View>
-  );
+      <View style={styles.words}>
+        <Text style={[styles.brand, { color: theme.colors.text }]}>
+          COACH
+        </Text>
+        <Text style={[styles.tagline, { color: theme.colors.textMuted }]}>
+          TRAIN SMARTER. BECOME BETTER.
+        </Text>
+      </View>
+    </Animated.View>
+  )
 }
 
 const styles = StyleSheet.create({
-  imageContainer: {
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  glow: {
-    width: 201,
-    height: 201,
+  overlay: {
     position: 'absolute',
-  },
-  iconContainer: {
-    justifyContent: 'center',
-    alignItems: 'center',
-    width: 128,
-    height: 128,
-    zIndex: 100,
-  },
-  image: {
-    width: 76,
-    height: 71,
-  },
-  background: {
-    borderRadius: 40,
-    experimental_backgroundImage: `linear-gradient(180deg, #3C9FFE, #0274DF)`,
-    width: 128,
-    height: 128,
-    position: 'absolute',
-  },
-  splashOverlay: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: '#208AEF',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 18,
     zIndex: 1000,
   },
-});
+  logo: {
+    width: 78,
+    height: 78,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  logoText: {
+    color: '#FFFFFF',
+    fontSize: 44,
+    fontWeight: '800',
+    marginTop: -4,
+  },
+  words: {
+    alignItems: 'center',
+    gap: 7,
+  },
+  brand: {
+    fontSize: 26,
+    fontWeight: '800',
+    letterSpacing: 6,
+  },
+  tagline: {
+    fontSize: 9,
+    fontWeight: '700',
+    letterSpacing: 2.4,
+  },
+})

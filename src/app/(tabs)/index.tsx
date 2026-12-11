@@ -1,587 +1,850 @@
+// Главный экран Coach: сегодняшняя тренировка, неделя, питание и история.
 
+import { Ionicons } from '@expo/vector-icons'
 import {
-  ScrollView,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
+import { useRouter } from 'expo-router'
+import { useMemo, useState } from 'react'
+import {
+  Alert,
+  Pressable,
+  RefreshControl,
   StyleSheet,
-  Text,
   View,
-  StatusBar,
 } from 'react-native'
 
-import { SafeAreaView } from 'react-native-safe-area-context'
+import {
+  AppText,
+  Badge,
+  Button,
+  Card,
+  ErrorState,
+  IconButton,
+  LoadingState,
+  ProgressBar,
+  Screen,
+  SectionHeader,
+} from '@/components/ui'
+import { useAuth } from '@/contexts/auth-context'
+import { addDays, startOfWeek, toApiDate, todayApiDate } from '@/lib/dates'
+import {
+  formatDate,
+  formatDuration,
+  formatNumber,
+  formatRelativeDate,
+  formatTime,
+  formatWeekdayDate,
+  getGreeting,
+  getInitial,
+  pluralize,
+} from '@/lib/format'
+import { queryKeys } from '@/lib/query-keys'
+import { getCalendarEvents, type CalendarEvent } from '@/services/calendar'
+import { getNutritionDay } from '@/services/nutrition'
+import { getProfile } from '@/services/profile'
+import {
+  getActiveWorkoutSession,
+  getRecentWorkoutSessions,
+  startWorkoutSession,
+} from '@/services/sessions'
+import { getStatistics } from '@/services/statistics'
+import { makeStyles, useTheme, useThemeSettings } from '@/theme'
 
-// ============================================
-// ЦВЕТОВАЯ ПАЛИТРА COACH
-// ============================================
-
-const COLORS = {
-  background: '#0B0A10',
-  card: '#15131D',
-  cardLight: '#1C1927',
-  purple: '#A78BFA',
-  purpleDark: '#7C3AED',
-  text: '#F5F3FA',
-  secondary: '#9691A5',
-  border: '#292433',
-  muted: '#514B60',
-}
-
-// ============================================
-// ДАТА
-// ============================================
-
-function getTodayDate() {
-  const date = new Date()
-
-  const formatted = date.toLocaleDateString('ru-RU', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-  })
-
-  return formatted.charAt(0).toUpperCase() + formatted.slice(1)
-}
-
-// ============================================
-// КАРТОЧКА РАЗДЕЛА
-// ============================================
-
-function FeatureCard({
-  icon,
-  title,
-  description,
-}: {
-  icon: string
-  title: string
-  description: string
-}) {
-  return (
-    <View style={styles.featureCard}>
-      <View style={styles.featureIcon}>
-        <Text style={styles.featureIconText}>{icon}</Text>
-      </View>
-
-      <Text style={styles.featureTitle}>{title}</Text>
-      <Text style={styles.featureDescription}>
-        {description}
-      </Text>
-    </View>
-  )
-}
-
-// ============================================
-// ГЛАВНЫЙ ЭКРАН COACH
-// ============================================
+const MEALS_LABEL = {
+  breakfast: 'Завтрак',
+  lunch: 'Обед',
+  dinner: 'Ужин',
+  snack: 'Перекус',
+} as const
 
 export default function HomeScreen() {
+  const theme = useTheme()
+  const styles = useStyles()
+  const router = useRouter()
+  const queryClient = useQueryClient()
+  const { user } = useAuth()
+  const { resolvedMode, toggleTheme } = useThemeSettings()
+
+  const [refreshing, setRefreshing] = useState(false)
+
+  const today = todayApiDate()
+  const weekStart = useMemo(
+    () => toApiDate(startOfWeek(new Date())),
+    [],
+  )
+  const weekEnd = useMemo(() => addDays(weekStart, 6), [weekStart])
+
+  const profileQuery = useQuery({
+    queryKey: queryKeys.profile.details,
+    queryFn: getProfile,
+  })
+
+  const activeQuery = useQuery({
+    queryKey: queryKeys.sessions.active,
+    queryFn: getActiveWorkoutSession,
+  })
+
+  const recentQuery = useQuery({
+    queryKey: queryKeys.sessions.recent(3),
+    queryFn: () => getRecentWorkoutSessions(3),
+  })
+
+  const statsQuery = useQuery({
+    queryKey: queryKeys.statistics.summary(weekStart, today),
+    queryFn: () => getStatistics(weekStart, today),
+  })
+
+  const nutritionQuery = useQuery({
+    queryKey: queryKeys.nutrition.day(today),
+    queryFn: () => getNutritionDay(today),
+  })
+
+  const calendarQuery = useQuery({
+    queryKey: queryKeys.calendar.range(today, weekEnd),
+    queryFn: () => getCalendarEvents(today, weekEnd),
+  })
+
+  const startMutation = useMutation({
+    mutationFn: ({
+      programId,
+      dayId,
+    }: {
+      programId: number
+      dayId: number
+    }) => startWorkoutSession(programId, dayId),
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.sessions.active,
+      })
+      router.push({
+        pathname: '/active-workout',
+        params: { sessionId: String(result.session_id) },
+      })
+    },
+    onError: (error) => {
+      Alert.alert(
+        'Не удалось начать тренировку',
+        error instanceof Error ? error.message : 'Попробуй ещё раз.',
+      )
+    },
+  })
+
+  const activeSession = activeQuery.data ?? null
+  const calendarEvents = calendarQuery.data ?? []
+  const todayEvents = calendarEvents.filter(
+    (event) => event.scheduled_date === today,
+  )
+  const todayEvent = todayEvents[0] ?? null
+  const nextEvent =
+    calendarEvents.find(
+      (event) =>
+        event.scheduled_date > today && event.is_completed === 0,
+    ) ?? null
+
+  const stats = statsQuery.data
+  const nutrition = nutritionQuery.data
+  const recent = recentQuery.data ?? []
+  const nickname = user?.nickname ?? 'атлет'
+  const avatarUrl = profileQuery.data?.avatar_url
+
+  const hasError = [
+    activeQuery,
+    recentQuery,
+    statsQuery,
+    nutritionQuery,
+    calendarQuery,
+  ].some((query) => query.isError)
+
+  const isInitialLoading =
+    statsQuery.isPending && nutritionQuery.isPending && recentQuery.isPending
+
+  async function handleRefresh() {
+    setRefreshing(true)
+
+    try {
+      await queryClient.invalidateQueries()
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
+  function openWorkout(event: CalendarEvent) {
+    startMutation.mutate({
+      programId: event.program_id,
+      dayId: event.day_id,
+    })
+  }
+
+  function renderHero() {
+    if (activeQuery.isPending) {
+      return (
+        <Card>
+          <LoadingState compact title="Проверяем тренировку…" />
+        </Card>
+      )
+    }
+
+    if (activeSession) {
+      return (
+        <Card variant="accent" style={styles.heroCard}>
+          <View style={styles.heroTop}>
+            <Badge label="Тренировка в процессе" tone="warning" />
+
+            <View style={styles.liveDot}>
+              <View
+                style={[
+                  styles.liveDotInner,
+                  { backgroundColor: theme.colors.warning },
+                ]}
+              />
+              <AppText variant="caption" tone="warning">
+                {formatTime(activeSession.started_at)}
+              </AppText>
+            </View>
+          </View>
+
+          <AppText variant="title" numberOfLines={2}>
+            {activeSession.day_name ?? 'Тренировка'}
+          </AppText>
+
+          <AppText variant="body" tone="secondary">
+            {activeSession.program_name ?? 'Программа'} ·{' '}
+            {formatDuration(activeSession.duration_seconds)}
+          </AppText>
+
+          <Button
+            label="Продолжить тренировку"
+            icon="play"
+            onPress={() =>
+              router.push({
+                pathname: '/active-workout',
+                params: {
+                  sessionId: String(activeSession.id),
+                },
+              })
+            }
+          />
+        </Card>
+      )
+    }
+
+    if (todayEvent) {
+      return (
+        <Card style={styles.heroCard}>
+          <View style={styles.heroTop}>
+            <Badge label="Запланировано на сегодня" tone="success" />
+            <Ionicons
+              name="calendar-outline"
+              size={18}
+              color={theme.colors.textMuted}
+            />
+          </View>
+
+          <AppText variant="title" numberOfLines={2}>
+            {todayEvent.day_name ?? 'Тренировка'}
+          </AppText>
+
+          <AppText variant="body" tone="secondary">
+            {todayEvent.program_name ?? 'Программа'}
+            {todayEvent.note ? ` · ${todayEvent.note}` : ''}
+          </AppText>
+
+          <View style={styles.heroActions}>
+            <Button
+              label="Начать"
+              icon="play"
+              loading={startMutation.isPending}
+              onPress={() => openWorkout(todayEvent)}
+            />
+
+            <Button
+              label="Календарь"
+              variant="secondary"
+              onPress={() => router.push('/calendar')}
+            />
+          </View>
+        </Card>
+      )
+    }
+
+    return (
+      <Card style={styles.heroCard}>
+        <View style={styles.freeDayIcon}>
+          <Ionicons
+            name="barbell-outline"
+            size={22}
+            color={theme.colors.accent}
+          />
+        </View>
+
+        <AppText variant="heading">Свободный день</AppText>
+
+        <AppText variant="body" tone="secondary">
+          {nextEvent
+            ? `Ближайшая тренировка: ${formatWeekdayDate(
+                nextEvent.scheduled_date,
+              )}`
+            : 'Выбери тренировочный день в программе или запланируй занятие.'}
+        </AppText>
+
+        <View style={styles.heroActions}>
+          <Button
+            label="Выбрать тренировку"
+            onPress={() => router.push('/workouts')}
+          />
+
+          <Button
+            label="Календарь"
+            variant="secondary"
+            onPress={() => router.push('/calendar')}
+          />
+        </View>
+      </Card>
+    )
+  }
+
+  function renderWeekSummary() {
+    if (statsQuery.isPending) {
+      return (
+        <Card>
+          <LoadingState compact title="Считаем неделю…" />
+        </Card>
+      )
+    }
+
+    if (statsQuery.isError || !stats) {
+      return (
+        <Card>
+          <ErrorState
+            compact
+            title="Статистика недоступна"
+            description={statsQuery.error?.message}
+            onRetry={() => statsQuery.refetch()}
+          />
+        </Card>
+      )
+    }
+
+    const metrics = [
+      {
+        label: 'Тренировки',
+        value: formatNumber(stats.completed_workouts),
+        suffix: pluralize(stats.completed_workouts, [
+          'шт',
+          'шт',
+          'шт',
+        ]),
+      },
+      {
+        label: 'Объём',
+        value: formatNumber(Math.round(stats.total_volume_kg)),
+        suffix: 'кг',
+      },
+      {
+        label: 'Время',
+        value: formatDuration(stats.total_duration_seconds),
+        suffix: '',
+      },
+    ]
+
+    return (
+      <Card style={styles.weekCard}>
+        <SectionHeader
+          title="Эта неделя"
+          subtitle={`${formatDate(weekStart, {
+            day: 'numeric',
+            month: 'short',
+          })} — ${formatDate(today, {
+            day: 'numeric',
+            month: 'short',
+          })}`}
+        />
+
+        <View style={styles.metricsRow}>
+          {metrics.map((metric, index) => (
+            <View key={metric.label} style={styles.metric}>
+              {index > 0 ? (
+                <View
+                  style={[
+                    styles.metricDivider,
+                    { backgroundColor: theme.colors.border },
+                  ]}
+                />
+              ) : null}
+
+              <AppText variant="overline" tone="muted" numberOfLines={1}>
+                {metric.label.toUpperCase()}
+              </AppText>
+
+              <View style={styles.metricValueRow}>
+                <AppText variant="heading" numberOfLines={1}>
+                  {metric.value}
+                </AppText>
+                {metric.suffix ? (
+                  <AppText variant="caption" tone="muted">
+                    {metric.suffix}
+                  </AppText>
+                ) : null}
+              </View>
+            </View>
+          ))}
+        </View>
+      </Card>
+    )
+  }
+
+  function renderNutrition() {
+    if (nutritionQuery.isPending) {
+      return (
+        <Card>
+          <LoadingState compact title="Загружаем питание…" />
+        </Card>
+      )
+    }
+
+    if (nutritionQuery.isError || !nutrition) {
+      return (
+        <Card>
+          <ErrorState
+            compact
+            title="Дневник питания недоступен"
+            description={nutritionQuery.error?.message}
+            onRetry={() => nutritionQuery.refetch()}
+          />
+        </Card>
+      )
+    }
+
+    const caloriesLeft = Math.max(
+      0,
+      nutrition.targets.calories - nutrition.totals.calories,
+    )
+    const calorieProgress =
+      nutrition.targets.calories > 0
+        ? nutrition.totals.calories / nutrition.targets.calories
+        : 0
+
+    const macros = [
+      {
+        label: 'Б',
+        value: nutrition.totals.protein,
+        target: nutrition.targets.protein,
+        color: theme.colors.success,
+      },
+      {
+        label: 'Ж',
+        value: nutrition.totals.fat,
+        target: nutrition.targets.fat,
+        color: theme.colors.warning,
+      },
+      {
+        label: 'У',
+        value: nutrition.totals.carbs,
+        target: nutrition.targets.carbs,
+        color: theme.colors.info,
+      },
+    ]
+
+    return (
+      <Card style={styles.nutritionCard}>
+        <SectionHeader
+          title="Питание"
+          subtitle={`${nutrition.entries.length} ${pluralize(
+            nutrition.entries.length,
+            ['запись', 'записи', 'записей'],
+          )} за сегодня`}
+          actionLabel="Дневник"
+          onActionPress={() => router.push('/nutrition')}
+        />
+
+        <View style={styles.caloriesRow}>
+          <View style={styles.caloriesText}>
+            <AppText variant="overline" tone="muted">
+              ОСТАЛОСЬ
+            </AppText>
+
+            <View style={styles.metricValueRow}>
+              <AppText variant="title">
+                {formatNumber(Math.round(caloriesLeft))}
+              </AppText>
+              <AppText variant="caption" tone="muted" style={styles.unit}>
+                ккал
+              </AppText>
+            </View>
+          </View>
+
+          <AppText variant="caption" tone="muted">
+            {formatNumber(Math.round(nutrition.totals.calories))} /{' '}
+            {formatNumber(Math.round(nutrition.targets.calories))}
+          </AppText>
+        </View>
+
+        <ProgressBar value={calorieProgress} height={9} />
+
+        <View style={styles.macrosRow}>
+          {macros.map((macro) => (
+            <View key={macro.label} style={styles.macro}>
+              <View style={styles.macroHeader}>
+                <View
+                  style={[
+                    styles.macroDot,
+                    { backgroundColor: macro.color },
+                  ]}
+                />
+
+                <AppText variant="caption" tone="secondary">
+                  {macro.label}
+                </AppText>
+              </View>
+
+              <AppText variant="label" numberOfLines={1}>
+                {formatNumber(Math.round(macro.value))}
+                <AppText variant="caption" tone="muted">
+                  {' '}
+                  / {formatNumber(Math.round(macro.target))} г
+                </AppText>
+              </AppText>
+            </View>
+          ))}
+        </View>
+      </Card>
+    )
+  }
+
+  if (isInitialLoading) {
+    return (
+      <Screen>
+        <LoadingState title="Загружаем Coach…" />
+      </Screen>
+    )
+  }
+
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="light-content" />
+    <Screen
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={handleRefresh}
+          tintColor={theme.colors.accent}
+          colors={[theme.colors.accent]}
+          progressBackgroundColor={theme.colors.surface}
+        />
+      }
+    >
+      <View style={styles.header}>
+        <View style={styles.headerText}>
+          <AppText variant="overline" tone="accent">
+            COACH • {getGreeting().toUpperCase()}
+          </AppText>
 
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
-      >
+          <AppText variant="display" numberOfLines={1}>
+            Привет, {nickname}
+          </AppText>
 
-        {/* ШАПКА ПРИЛОЖЕНИЯ */}
+          <AppText variant="caption" tone="muted">
+            {formatWeekdayDate(today)}
+          </AppText>
+        </View>
 
-        <View style={styles.header}>
-          <View style={styles.brand}>
-            <View style={styles.logo}>
-              <Text style={styles.logoText}>C</Text>
+        <Pressable
+          onPress={() => router.push('/profile')}
+          accessibilityRole="button"
+          accessibilityLabel="Открыть профиль"
+        >
+          <View
+            style={[
+              styles.avatar,
+              {
+                backgroundColor: theme.colors.accentSoft,
+                borderColor: theme.colors.border,
+              },
+            ]}
+          >
+            <AppText
+              variant="heading"
+              style={{ color: theme.colors.accent }}
+            >
+              {getInitial(nickname)}
+            </AppText>
+          </View>
+        </Pressable>
+
+        <IconButton
+          icon={resolvedMode === 'dark' ? 'sunny-outline' : 'moon-outline'}
+          onPress={toggleTheme}
+          accessibilityLabel="Переключить тему"
+          variant="soft"
+        />
+      </View>
+
+      {hasError ? (
+        <Card style={styles.errorBanner}>
+          <View style={styles.errorBannerRow}>
+            <Ionicons
+              name="warning-outline"
+              size={18}
+              color={theme.colors.warning}
+            />
+            <AppText variant="caption" tone="secondary" style={styles.flex}>
+              Часть данных не загрузилась. Потяни экран вниз, чтобы обновить.
+            </AppText>
+          </View>
+        </Card>
+      ) : null}
+
+      {renderHero()}
+      {renderWeekSummary()}
+      {renderNutrition()}
+
+      <View style={styles.section}>
+        <SectionHeader
+          title="Последние тренировки"
+          actionLabel={recent.length > 0 ? 'Все' : undefined}
+          onActionPress={
+            recent.length > 0 ? () => router.push('/statistics') : undefined
+          }
+        />
+
+        {recentQuery.isPending ? (
+          <Card>
+            <LoadingState compact />
+          </Card>
+        ) : recent.length === 0 ? (
+          <Card>
+            <View style={styles.emptyRecent}>
+              <AppText variant="bodyStrong">Пока нет тренировок</AppText>
+              <AppText variant="caption" tone="muted" align="center">
+                Заверши первую тренировку — она появится здесь.
+              </AppText>
             </View>
+          </Card>
+        ) : (
+          <Card padding="sm">
+            {recent.map((session, index) => (
+              <View key={session.id}>
+                {index > 0 ? (
+                  <View
+                    style={[
+                      styles.rowDivider,
+                      { backgroundColor: theme.colors.border },
+                    ]}
+                  />
+                ) : null}
 
-            <View>
-              <Text style={styles.brandName}>COACH</Text>
-              <Text style={styles.brandSubtitle}>
-                PERSONAL FITNESS
-              </Text>
-            </View>
-          </View>
+                <View style={styles.sessionRow}>
+                  <View
+                    style={[
+                      styles.sessionIcon,
+                      { backgroundColor: theme.colors.accentSoft },
+                    ]}
+                  >
+                    <Ionicons
+                      name="checkmark-done"
+                      size={18}
+                      color={theme.colors.accent}
+                    />
+                  </View>
 
-          <View style={styles.dateBadge}>
-            <Text style={styles.dateText}>
-              {getTodayDate()}
-            </Text>
-          </View>
-        </View>
+                  <View style={styles.flex}>
+                    <AppText variant="bodyStrong" numberOfLines={1}>
+                      {session.day_name ?? 'Тренировка'}
+                    </AppText>
 
-        {/* ГЛАВНЫЙ БАННЕР */}
+                    <AppText variant="caption" tone="muted" numberOfLines={1}>
+                      {formatRelativeDate(session.started_at.slice(0, 10))}
+                      {session.program_name
+                        ? ` · ${session.program_name}`
+                        : ''}
+                      {session.completed_sets
+                        ? ` · ${session.completed_sets} подходов`
+                        : ''}
+                    </AppText>
+                  </View>
 
-        <View style={styles.heroCard}>
-          <View style={styles.heroGlow} />
+                  <AppText variant="caption" tone="secondary">
+                    {formatDuration(session.duration_seconds)}
+                  </AppText>
+                </View>
+              </View>
+            ))}
+          </Card>
+        )}
+      </View>
 
-          <Text style={styles.heroLabel}>
-            COACH • ТВОЙ ПРОГРЕСС
-          </Text>
-
-          <Text style={styles.heroTitle}>
-            Стань сильнее{'\n'}
-            <Text style={styles.heroAccent}>
-              каждый день.
-            </Text>
-          </Text>
-
-          <Text style={styles.heroDescription}>
-            Тренируйся осознанно, следи за питанием
-            и постепенно приближайся к своей цели.
-          </Text>
-
-          <View style={styles.heroFooter}>
-            <View style={styles.heroDot} />
-            <Text style={styles.heroFooterText}>
-              Твой путь начинается здесь
-            </Text>
-          </View>
-        </View>
-
-        {/* СВОДКА ДНЯ */}
-
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>
-            Твой день
-          </Text>
-          <Text style={styles.sectionSubtitle}>
-            Сегодня
-          </Text>
-        </View>
-
-        <View style={styles.statsGrid}>
-
-          <View style={styles.statCard}>
-            <View style={styles.statTop}>
-              <Text style={styles.statIcon}>◷</Text>
-              <Text style={styles.statLabel}>
-                Тренировки
-              </Text>
-            </View>
-
-            <Text style={styles.statValue}>—</Text>
-
-            <Text style={styles.statHint}>
-              Подключим историю
-            </Text>
-          </View>
-
-          <View style={styles.statCard}>
-            <View style={styles.statTop}>
-              <Text style={styles.statIcon}>◉</Text>
-              <Text style={styles.statLabel}>
-                Калории
-              </Text>
-            </View>
-
-            <Text style={styles.statValue}>—</Text>
-
-            <Text style={styles.statHint}>
-              Подключим питание
-            </Text>
-          </View>
-
-        </View>
-
-        {/* ОСНОВНЫЕ РАЗДЕЛЫ */}
-
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>
-            Твои инструменты
-          </Text>
-        </View>
-
-        <View style={styles.featuresGrid}>
-
-          <FeatureCard
-            icon="↗"
-            title="Тренировки"
-            description="Программы и рабочие веса"
-          />
-
-          <FeatureCard
-            icon="◉"
-            title="Питание"
-            description="Калории и баланс БЖУ"
-          />
-
-          <FeatureCard
-            icon="▥"
-            title="Статистика"
-            description="Анализ твоего прогресса"
-          />
-
-          <FeatureCard
-            icon="▦"
-            title="Календарь"
-            description="Планирование занятий"
-          />
-
-        </View>
-
-        {/* БЛОК ПРОГРЕССА */}
-
-        <View style={styles.progressCard}>
-          <View style={styles.progressHeader}>
-            <View>
-              <Text style={styles.progressTitle}>
-                Твой прогресс
-              </Text>
-
-              <Text style={styles.progressSubtitle}>
-                Всё в одном месте
-              </Text>
-            </View>
-
-            <Text style={styles.progressIcon}>✦</Text>
-          </View>
-
-          <View style={styles.progressDivider} />
-
-          <Text style={styles.progressEmptyTitle}>
-            Здесь начинается твоя история
-          </Text>
-
-          <Text style={styles.progressEmptyText}>
-            После подключения аккаунта здесь появятся
-            твои тренировки, питание и динамика результатов.
-          </Text>
-        </View>
-
-        {/* ПОДВАЛ */}
-
-        <View style={styles.footer}>
-          <Text style={styles.footerBrand}>
-            COACH
-          </Text>
-
-          <Text style={styles.footerText}>
-            BUILD YOUR BEST SELF
-          </Text>
-        </View>
-
-      </ScrollView>
-    </SafeAreaView>
+      {activeSession ? (
+        <Button
+          label="Вернуться к тренировке"
+          icon="play"
+          fullWidth
+          onPress={() =>
+            router.push({
+              pathname: '/active-workout',
+              params: { sessionId: String(activeSession.id) },
+            })
+          }
+        />
+      ) : (
+        <Button
+          label="Начать тренировку"
+          icon="add"
+          fullWidth
+          onPress={() => router.push('/workouts')}
+        />
+      )}
+    </Screen>
   )
 }
 
-// ============================================
-// СТИЛИ
-// ============================================
-
-const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-
-  scrollContent: {
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 36,
-  },
-
+const useStyles = makeStyles((theme) => ({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 28,
+    gap: theme.spacing.md,
+    marginBottom: theme.spacing.xl,
   },
-
-  brand: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 11,
+  headerText: {
+    flex: 1,
+    gap: 3,
   },
-
-  logo: {
-    width: 43,
-    height: 43,
-    backgroundColor: COLORS.purpleDark,
-    borderRadius: 14,
+  avatar: {
+    width: 46,
+    height: 46,
+    borderRadius: 16,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-
-  logoText: {
-    color: '#FFFFFF',
-    fontSize: 25,
-    fontWeight: '900',
+  flex: {
+    flex: 1,
   },
-
-  brandName: {
-    color: COLORS.text,
-    fontSize: 18,
-    fontWeight: '900',
-    letterSpacing: 2,
-  },
-
-  brandSubtitle: {
-    color: COLORS.secondary,
-    fontSize: 8,
-    fontWeight: '700',
-    letterSpacing: 1.5,
-    marginTop: 3,
-  },
-
-  dateBadge: {
-    backgroundColor: COLORS.card,
-    paddingHorizontal: 11,
-    paddingVertical: 9,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-
-  dateText: {
-    color: COLORS.secondary,
-    fontSize: 10,
-    fontWeight: '600',
-  },
-
   heroCard: {
-    backgroundColor: '#191425',
-    borderRadius: 23,
-    padding: 23,
-    marginBottom: 29,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: '#35264B',
+    gap: theme.spacing.md,
+    marginBottom: theme.spacing.lg,
   },
-
-  heroGlow: {
-    position: 'absolute',
-    width: 180,
-    height: 180,
-    borderRadius: 90,
-    backgroundColor: '#6437A0',
-    opacity: 0.18,
-    top: -85,
-    right: -65,
-  },
-
-  heroLabel: {
-    color: COLORS.purple,
-    fontWeight: '800',
-    fontSize: 10,
-    letterSpacing: 1.5,
-    marginBottom: 19,
-  },
-
-  heroTitle: {
-    color: COLORS.text,
-    fontSize: 35,
-    fontWeight: '900',
-    lineHeight: 42,
-    letterSpacing: -1,
-  },
-
-  heroAccent: {
-    color: COLORS.purple,
-  },
-
-  heroDescription: {
-    color: '#B5ADBF',
-    fontSize: 13,
-    lineHeight: 21,
-    marginTop: 15,
-    maxWidth: 280,
-  },
-
-  heroFooter: {
+  heroTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 24,
-    gap: 9,
+    justifyContent: 'space-between',
+    gap: theme.spacing.sm,
   },
-
-  heroDot: {
+  liveDot: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  liveDotInner: {
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: COLORS.purple,
   },
-
-  heroFooterText: {
-    color: COLORS.purple,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 15,
-  },
-
-  sectionTitle: {
-    color: COLORS.text,
-    fontSize: 19,
-    fontWeight: '800',
-    letterSpacing: -0.3,
-  },
-
-  sectionSubtitle: {
-    color: COLORS.secondary,
-    fontSize: 11,
-  },
-
-  statsGrid: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 30,
-  },
-
-  statCard: {
-    flex: 1,
-    backgroundColor: COLORS.card,
-    padding: 16,
-    borderRadius: 17,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    minHeight: 124,
-  },
-
-  statTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-
-  statIcon: {
-    color: COLORS.purple,
-    fontSize: 17,
-  },
-
-  statLabel: {
-    color: COLORS.secondary,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-
-  statValue: {
-    color: COLORS.text,
-    fontSize: 29,
-    fontWeight: '900',
-    marginTop: 10,
-  },
-
-  statHint: {
-    color: COLORS.muted,
-    fontSize: 9,
-    marginTop: 3,
-  },
-
-  featuresGrid: {
+  heroActions: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 12,
-    marginBottom: 28,
+    gap: theme.spacing.sm,
+    marginTop: theme.spacing.xs,
   },
-
-  featureCard: {
-    width: '48%',
-    flexGrow: 1,
-    backgroundColor: COLORS.card,
-    borderRadius: 17,
-    padding: 15,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    minHeight: 120,
-  },
-
-  featureIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
-    backgroundColor: '#292039',
+  freeDayIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 12,
+    backgroundColor: theme.colors.accentSoft,
   },
-
-  featureIconText: {
-    color: COLORS.purple,
-    fontSize: 19,
-    fontWeight: '800',
+  weekCard: {
+    gap: theme.spacing.lg,
+    marginBottom: theme.spacing.lg,
   },
-
-  featureTitle: {
-    color: COLORS.text,
-    fontSize: 13,
-    fontWeight: '800',
-  },
-
-  featureDescription: {
-    color: COLORS.secondary,
-    fontSize: 10,
-    marginTop: 5,
-    lineHeight: 15,
-  },
-
-  progressCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 19,
-    padding: 19,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-
-  progressHeader: {
+  metricsRow: {
     flexDirection: 'row',
+  },
+  metric: {
+    flex: 1,
+    gap: 5,
+    paddingHorizontal: theme.spacing.sm,
+  },
+  metricDivider: {
+    position: 'absolute',
+    left: 0,
+    top: 2,
+    bottom: 2,
+    width: StyleSheet.hairlineWidth,
+  },
+  metricValueRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 4,
+  },
+  unit: {
+    marginBottom: 4,
+  },
+  nutritionCard: {
+    gap: theme.spacing.md,
+    marginBottom: theme.spacing.xxl,
+  },
+  caloriesRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
     justifyContent: 'space-between',
+    gap: theme.spacing.md,
+  },
+  caloriesText: {
+    gap: 2,
+  },
+  macrosRow: {
+    flexDirection: 'row',
+    gap: theme.spacing.md,
+    paddingTop: theme.spacing.xs,
+  },
+  macro: {
+    flex: 1,
+    gap: 4,
+  },
+  macroHeader: {
+    flexDirection: 'row',
     alignItems: 'center',
-  },
-
-  progressTitle: {
-    color: COLORS.text,
-    fontSize: 16,
-    fontWeight: '800',
-  },
-
-  progressSubtitle: {
-    color: COLORS.secondary,
-    fontSize: 10,
-    marginTop: 5,
-  },
-
-  progressIcon: {
-    color: COLORS.purple,
-    fontSize: 25,
-  },
-
-  progressDivider: {
-    height: 1,
-    backgroundColor: COLORS.border,
-    marginVertical: 17,
-  },
-
-  progressEmptyTitle: {
-    color: COLORS.text,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-
-  progressEmptyText: {
-    color: COLORS.secondary,
-    fontSize: 11,
-    lineHeight: 18,
-    marginTop: 8,
-  },
-
-  footer: {
-    alignItems: 'center',
-    marginTop: 30,
     gap: 5,
   },
-
-  footerBrand: {
-    color: COLORS.purple,
-    fontSize: 12,
-    fontWeight: '900',
-    letterSpacing: 3,
+  macroDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
-
-  footerText: {
-    color: COLORS.muted,
-    fontSize: 8,
-    letterSpacing: 1.5,
+  section: {
+    gap: theme.spacing.md,
+    marginBottom: theme.spacing.xxl,
   },
-})
+  emptyRecent: {
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: theme.spacing.md,
+  },
+  sessionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+  },
+  sessionIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rowDivider: {
+    height: StyleSheet.hairlineWidth,
+  },
+  errorBanner: {
+    marginBottom: theme.spacing.lg,
+    padding: theme.spacing.md,
+  },
+  errorBannerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+  },
+}))

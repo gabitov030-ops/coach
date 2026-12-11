@@ -1,32 +1,36 @@
-import { useState } from 'react'
+// Экран входа и регистрации.
 
+import { useState } from 'react'
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native'
 
 import {
-  login,
-  register,
-  type CoachUser,
-} from '@/services/auth'
+  AppText,
+  Button,
+  Card,
+  SegmentedControl,
+  TextField,
+} from '@/components/ui'
+import { API_BASE_URL } from '@/config/api'
+import { login, register, type CoachUser } from '@/services/auth'
+import { makeStyles, useTheme } from '@/theme'
+
+type AuthMode = 'login' | 'register'
 
 type AuthScreenProps = {
   onAuthenticated: (user: CoachUser) => void
 }
 
-export default function AuthScreen({
-  onAuthenticated,
-}: AuthScreenProps) {
-  const [isRegister, setIsRegister] = useState(false)
+export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
+  const theme = useTheme()
+  const styles = useStyles()
 
+  const [mode, setMode] = useState<AuthMode>('login')
   const [nickname, setNickname] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -35,8 +39,12 @@ export default function AuthScreen({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
+  const isRegister = mode === 'register'
+
   async function handleSubmit() {
-    if (loading) return
+    if (loading) {
+      return
+    }
 
     setError('')
 
@@ -66,32 +74,25 @@ export default function AuthScreen({
       setLoading(true)
 
       if (isRegister) {
-        await register(
-          nickname,
-          email,
-          password,
-          confirmPassword
-        )
+        await register(nickname, email, password, confirmPassword)
       }
 
-      // После регистрации или при обычном входе
-      // получаем токен и сохраняем его через SecureStore.
+      // После регистрации сразу входим и сохраняем токен.
       const user = await login(email, password)
-
       onAuthenticated(user)
-    } catch (err) {
+    } catch (submitError) {
       setError(
-        err instanceof Error
-          ? err.message
-          : 'Не удалось выполнить запрос.'
+        submitError instanceof Error
+          ? submitError.message
+          : 'Не удалось выполнить запрос.',
       )
     } finally {
       setLoading(false)
     }
   }
 
-  function changeMode() {
-    setIsRegister(!isRegister)
+  function changeMode(nextMode: AuthMode) {
+    setMode(nextMode)
     setError('')
     setPassword('')
     setConfirmPassword('')
@@ -99,309 +100,212 @@ export default function AuthScreen({
 
   return (
     <KeyboardAvoidingView
-      style={styles.container}
+      style={[styles.container, { backgroundColor: theme.colors.background }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
         <View style={styles.content}>
-
-          <View style={styles.logoContainer}>
+          <View style={styles.hero}>
             <View style={styles.logo}>
-              <Text style={styles.logoText}>C</Text>
+              <AppText style={styles.logoText}>C</AppText>
             </View>
 
-            <Text style={styles.brand}>COACH</Text>
-            <Text style={styles.subtitle}>
-              YOUR PERSONAL FITNESS SYSTEM
-            </Text>
+            <AppText style={styles.brand}>COACH</AppText>
+
+            <AppText
+              variant="overline"
+              tone="muted"
+              align="center"
+              style={styles.tagline}
+            >
+              Train smarter. Become better.
+            </AppText>
           </View>
 
-          <View style={styles.form}>
-            <Text style={styles.title}>
-              {isRegister ? 'Создать аккаунт' : 'С возвращением'}
-            </Text>
+          <Card style={styles.card}>
+            <SegmentedControl<AuthMode>
+              options={[
+                { value: 'login', label: 'Вход' },
+                { value: 'register', label: 'Регистрация' },
+              ]}
+              value={mode}
+              onChange={changeMode}
+            />
 
-            <Text style={styles.description}>
-              {isRegister
-                ? 'Начни свой путь к лучшей версии себя.'
-                : 'Войди, чтобы продолжить свой путь.'}
-            </Text>
+            <View style={styles.formHeader}>
+              <AppText variant="heading">
+                {isRegister ? 'Создать аккаунт' : 'С возвращением'}
+              </AppText>
 
-            {isRegister && (
-              <View style={styles.inputGroup}>
-                <Text style={styles.label}>НИКНЕЙМ</Text>
+              <AppText variant="body" tone="secondary">
+                {isRegister
+                  ? 'Пара минут — и можно начинать тренироваться.'
+                  : 'Войди, чтобы продолжить свой прогресс.'}
+              </AppText>
+            </View>
 
-                <TextInput
+            <View style={styles.fields}>
+              {isRegister ? (
+                <TextField
+                  label="Никнейм"
                   value={nickname}
                   onChangeText={setNickname}
-                  placeholder="Твой никнейм"
-                  placeholderTextColor="#777789"
+                  placeholder="Как тебя звать?"
                   autoCapitalize="none"
+                  autoCorrect={false}
                   maxLength={24}
-                  style={styles.input}
+                  textContentType="nickname"
+                  returnKeyType="next"
                 />
-              </View>
-            )}
+              ) : null}
 
-            <View style={styles.inputGroup}>
-              <Text style={styles.label}>EMAIL</Text>
-
-              <TextInput
+              <TextField
+                label="Email"
                 value={email}
                 onChangeText={setEmail}
                 placeholder="name@example.com"
-                placeholderTextColor="#777789"
                 keyboardType="email-address"
                 autoCapitalize="none"
                 autoCorrect={false}
-                style={styles.input}
+                autoComplete="email"
+                textContentType="emailAddress"
+                returnKeyType="next"
               />
-            </View>
 
-            <View style={styles.inputGroup}>
-              <Text style={styles.label}>ПАРОЛЬ</Text>
-
-              <TextInput
+              <TextField
+                label="Пароль"
                 value={password}
                 onChangeText={setPassword}
-                placeholder="Минимум 8 символов"
-                placeholderTextColor="#777789"
+                placeholder={
+                  isRegister ? 'Минимум 8 символов' : 'Твой пароль'
+                }
                 secureTextEntry
-                style={styles.input}
+                autoCapitalize="none"
+                textContentType={isRegister ? 'newPassword' : 'password'}
+                returnKeyType={isRegister ? 'next' : 'done'}
+                onSubmitEditing={isRegister ? undefined : handleSubmit}
               />
-            </View>
 
-            {isRegister && (
-              <View style={styles.inputGroup}>
-                <Text style={styles.label}>
-                  ПОВТОРИ ПАРОЛЬ
-                </Text>
-
-                <TextInput
+              {isRegister ? (
+                <TextField
+                  label="Повтори пароль"
                   value={confirmPassword}
                   onChangeText={setConfirmPassword}
-                  placeholder="Повтори пароль"
-                  placeholderTextColor="#777789"
+                  placeholder="Ещё раз"
                   secureTextEntry
-                  style={styles.input}
+                  autoCapitalize="none"
+                  textContentType="newPassword"
+                  returnKeyType="done"
+                  onSubmitEditing={handleSubmit}
                 />
-              </View>
-            )}
-
-            {!!error && (
-              <View style={styles.errorContainer}>
-                <Text style={styles.errorText}>{error}</Text>
-              </View>
-            )}
-
-            <Pressable
-              onPress={handleSubmit}
-              disabled={loading}
-              style={({ pressed }) => [
-                styles.submitButton,
-                pressed && styles.buttonPressed,
-                loading && styles.buttonDisabled,
-              ]}
-            >
-              {loading ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={styles.submitButtonText}>
-                  {isRegister ? 'ЗАРЕГИСТРИРОВАТЬСЯ' : 'ВОЙТИ'}
-                </Text>
-              )}
-            </Pressable>
-
-            <View style={styles.switchContainer}>
-              <Text style={styles.switchText}>
-                {isRegister
-                  ? 'Уже есть аккаунт? '
-                  : 'Ещё нет аккаунта? '}
-              </Text>
-
-              <Pressable onPress={changeMode}>
-                <Text style={styles.switchLink}>
-                  {isRegister ? 'Войти' : 'Регистрация'}
-                </Text>
-              </Pressable>
+              ) : null}
             </View>
+
+            {error ? (
+              <View style={styles.error}>
+                <AppText variant="caption" tone="danger">
+                  {error}
+                </AppText>
+              </View>
+            ) : null}
+
+            <Button
+              label={isRegister ? 'Создать аккаунт' : 'Войти'}
+              onPress={handleSubmit}
+              loading={loading}
+              fullWidth
+              size="lg"
+            />
+          </Card>
+
+          <View style={styles.footer}>
+            <AppText variant="caption" tone="muted" align="center">
+              Продолжая, ты соглашаешься тренироваться осознанно :)
+            </AppText>
+
+            {__DEV__ ? (
+              <AppText
+                variant="caption"
+                tone="muted"
+                align="center"
+                style={styles.devHint}
+              >
+                Сервер: {API_BASE_URL}
+              </AppText>
+            ) : null}
           </View>
-
-          <Text style={styles.footer}>
-            TRAIN SMARTER. BECOME BETTER.
-          </Text>
-
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
   )
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   container: {
     flex: 1,
-    backgroundColor: '#0B0B12',
   },
-
   scrollContent: {
     flexGrow: 1,
     justifyContent: 'center',
-    paddingHorizontal: 24,
-    paddingVertical: 40,
+    paddingHorizontal: theme.spacing.xl,
+    paddingVertical: theme.spacing.huge,
   },
-
   content: {
     width: '100%',
-    maxWidth: 440,
+    maxWidth: 460,
     alignSelf: 'center',
+    gap: theme.spacing.xxl,
   },
-
-  logoContainer: {
+  hero: {
     alignItems: 'center',
-    marginBottom: 44,
+    gap: theme.spacing.sm,
   },
-
   logo: {
-    width: 66,
-    height: 66,
+    width: 68,
+    height: 68,
     borderRadius: 22,
-    backgroundColor: '#A78BFA',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 16,
+    backgroundColor: theme.colors.accent,
+    marginBottom: theme.spacing.xs,
   },
-
   logoText: {
     color: '#FFFFFF',
-    fontSize: 38,
+    fontSize: 40,
     fontWeight: '800',
+    marginTop: -4,
   },
-
   brand: {
-    color: '#FFFFFF',
-    fontSize: 27,
+    color: theme.colors.text,
+    fontSize: 26,
     fontWeight: '800',
-    letterSpacing: 5,
+    letterSpacing: 6,
   },
-
-  subtitle: {
-    color: '#777789',
-    fontSize: 10,
-    fontWeight: '600',
-    letterSpacing: 2,
-    marginTop: 8,
+  tagline: {
+    letterSpacing: 2.2,
   },
-
-  form: {
-    backgroundColor: '#151520',
-    borderRadius: 26,
-    padding: 24,
-    borderWidth: 1,
-    borderColor: '#252536',
+  card: {
+    gap: theme.spacing.xl,
   },
-
-  title: {
-    color: '#FFFFFF',
-    fontSize: 25,
-    fontWeight: '700',
-    marginBottom: 9,
+  formHeader: {
+    gap: 5,
   },
-
-  description: {
-    color: '#9292A5',
-    fontSize: 14,
-    lineHeight: 21,
-    marginBottom: 27,
+  fields: {
+    gap: theme.spacing.lg,
   },
-
-  inputGroup: {
-    marginBottom: 19,
+  error: {
+    backgroundColor: theme.colors.dangerSoft,
+    borderRadius: theme.radii.sm,
+    padding: 12,
   },
-
-  label: {
-    color: '#A5A5B7',
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1.5,
-    marginBottom: 9,
-  },
-
-  input: {
-    height: 54,
-    backgroundColor: '#1D1D2B',
-    borderRadius: 13,
-    borderWidth: 1,
-    borderColor: '#303044',
-    paddingHorizontal: 16,
-    color: '#FFFFFF',
-    fontSize: 14,
-  },
-
-  errorContainer: {
-    backgroundColor: '#351D2A',
-    borderRadius: 11,
-    padding: 13,
-    marginBottom: 17,
-  },
-
-  errorText: {
-    color: '#FF8DAD',
-    fontSize: 13,
-    lineHeight: 19,
-  },
-
-  submitButton: {
-    height: 55,
-    borderRadius: 14,
-    backgroundColor: '#A78BFA',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 5,
-  },
-
-  submitButtonText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '800',
-    letterSpacing: 1,
-  },
-
-  buttonPressed: {
-    opacity: 0.8,
-  },
-
-  buttonDisabled: {
-    opacity: 0.6,
-  },
-
-  switchContainer: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: 25,
-    flexWrap: 'wrap',
-  },
-
-  switchText: {
-    color: '#9292A5',
-    fontSize: 13,
-  },
-
-  switchLink: {
-    color: '#B69AFF',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-
   footer: {
-    color: '#555568',
-    fontSize: 9,
-    fontWeight: '700',
-    letterSpacing: 2,
-    textAlign: 'center',
-    marginTop: 30,
+    gap: theme.spacing.xs,
   },
-})
+  devHint: {
+    opacity: 0.7,
+  },
+}))

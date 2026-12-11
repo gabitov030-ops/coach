@@ -1,4 +1,6 @@
 
+from pathlib import Path
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, EmailStr, Field, model_validator
 import sqlite3
@@ -10,6 +12,13 @@ from fastapi import Depends
 from training.auth import get_current_user
 
 router = APIRouter()
+
+# Папка с аватарами пользователей.
+AVATAR_DIR = (
+    Path(__file__).resolve().parent.parent
+    / "uploads"
+    / "avatars"
+)
 
 
 class UserRegister(BaseModel):
@@ -107,3 +116,198 @@ def get_my_profile(current_user: dict = Depends(get_current_user)):
         "message": "Authenticated successfully",
         "user": current_user
     }
+
+
+# Данные для смены пароля.
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8, max_length=128)
+    confirm_password: str
+
+    @model_validator(mode="after")
+    def check_passwords(self):
+        if self.new_password != self.confirm_password:
+            raise ValueError("Passwords do not match")
+        return self
+
+
+# Меняем пароль текущего пользователя.
+@router.patch("/password")
+def change_password(
+    payload: PasswordChange,
+    current_user: dict = Depends(get_current_user)
+):
+    with get_connection() as connection:
+        account = connection.execute(
+            "SELECT hashed_password FROM users WHERE id = ?",
+            (current_user["id"],)
+        ).fetchone()
+
+        if account is None:
+            raise HTTPException(status_code=404, detail="User not found")
+
+        if not verify_password(
+            payload.current_password,
+            account["hashed_password"]
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Current password is incorrect"
+            )
+
+        if verify_password(
+            payload.new_password,
+            account["hashed_password"]
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="New password must be different"
+            )
+
+        connection.execute(
+            "UPDATE users SET hashed_password = ? WHERE id = ?",
+            (hash_password(payload.new_password), current_user["id"])
+        )
+
+    return {"message": "Пароль обновлён."}
+
+
+# Данные для удаления аккаунта.
+class AccountDelete(BaseModel):
+    password: str
+
+
+# Полностью удаляем аккаунт и все связанные данные пользователя.
+@router.post("/account/delete")
+def delete_account(
+    payload: AccountDelete,
+    current_user: dict = Depends(get_current_user)
+):
+    user_id = current_user["id"]
+
+    with get_connection() as connection:
+        account = connection.execute(
+            "SELECT hashed_password FROM users WHERE id = ?",
+            (user_id,)
+        ).fetchone()
+
+        if account is None:
+            raise HTTPException(status_code=404, detail="User not found")
+
+        if not verify_password(payload.password, account["hashed_password"]):
+            raise HTTPException(
+                status_code=400,
+                detail="Current password is incorrect"
+            )
+
+        profile = connection.execute(
+            "SELECT avatar_url FROM profiles WHERE user_id = ?",
+            (user_id,)
+        ).fetchone()
+
+        avatar_url = profile["avatar_url"] if profile else None
+
+        # Удаляем подходы и упражнения сессий.
+        connection.execute(
+            """
+            DELETE FROM workout_sets
+            WHERE session_exercise_id IN (
+                SELECT id FROM workout_session_exercises
+                WHERE session_id IN (
+                    SELECT id FROM workout_sessions WHERE user_id = ?
+                )
+            )
+            """,
+            (user_id,)
+        )
+
+        connection.execute(
+            """
+            DELETE FROM workout_session_exercises
+            WHERE session_id IN (
+                SELECT id FROM workout_sessions WHERE user_id = ?
+            )
+            """,
+            (user_id,)
+        )
+
+        connection.execute(
+            "DELETE FROM workout_sessions WHERE user_id = ?",
+            (user_id,)
+        )
+
+        # Календарь и питание создаются лениво — на всякий случай
+        # используем их функции инициализации.
+        from history.sessions import (
+            ensure_nutrition_tables,
+            ensure_workout_calendar_table,
+        )
+
+        ensure_workout_calendar_table(connection)
+        connection.execute(
+            "DELETE FROM workout_calendar_events WHERE user_id = ?",
+            (user_id,)
+        )
+
+        ensure_nutrition_tables(connection)
+        connection.execute(
+            "DELETE FROM nutrition_entries WHERE user_id = ?",
+            (user_id,)
+        )
+        connection.execute(
+            "DELETE FROM nutrition_foods WHERE user_id = ?",
+            (user_id,)
+        )
+        connection.execute(
+            "DELETE FROM nutrition_targets WHERE user_id = ?",
+            (user_id,)
+        )
+
+        # Программы, дни и упражнения.
+        connection.execute(
+            """
+            DELETE FROM workout_exercises
+            WHERE day_id IN (
+                SELECT workout_days.id
+                FROM workout_days
+                JOIN workout_programs
+                    ON workout_programs.id = workout_days.program_id
+                WHERE workout_programs.user_id = ?
+            )
+            """,
+            (user_id,)
+        )
+        connection.execute(
+            """
+            DELETE FROM workout_days
+            WHERE program_id IN (
+                SELECT id FROM workout_programs WHERE user_id = ?
+            )
+            """,
+            (user_id,)
+        )
+        connection.execute(
+            "DELETE FROM workout_programs WHERE user_id = ?",
+            (user_id,)
+        )
+
+        connection.execute(
+            "DELETE FROM profiles WHERE user_id = ?",
+            (user_id,)
+        )
+        connection.execute(
+            "DELETE FROM exercises WHERE user_id = ?",
+            (user_id,)
+        )
+        connection.execute(
+            "DELETE FROM users WHERE id = ?",
+            (user_id,)
+        )
+
+    # Удаляем файл аватара с диска.
+    if avatar_url:
+        avatar_path = AVATAR_DIR / Path(avatar_url).name
+        if avatar_path.is_file():
+            avatar_path.unlink()
+
+    return {"message": "Аккаунт удалён."}

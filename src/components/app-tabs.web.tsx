@@ -1,105 +1,66 @@
+// Навигация между основными вкладками Coach (web).
 
 import { NativeTabs } from 'expo-router/native-tabs'
-import { useColorScheme } from 'react-native'
 
-import { Colors } from '@/constants/theme'
-
-const PURPLE = '#A78BFA'
+import { useTheme } from '@/theme'
 
 export default function AppTabs() {
-  const scheme = useColorScheme()
-
-  const colors = Colors[scheme === 'dark' ? 'dark' : 'light']
+  const theme = useTheme()
 
   return (
     <NativeTabs
-      backgroundColor={colors.background}
-      indicatorColor={colors.backgroundElement}
+      backgroundColor={theme.colors.background}
+      indicatorColor={theme.colors.accentSoft}
       labelStyle={{
         selected: {
-          color: PURPLE,
+          color: theme.colors.accent,
         },
       }}
     >
-      {/* Главная */}
       <NativeTabs.Trigger name="index">
         <NativeTabs.Trigger.Icon
-          sf={{
-            default: 'house',
-            selected: 'house.fill',
-          }}
+          sf={{ default: 'house', selected: 'house.fill' }}
           md="home"
-          selectedColor={PURPLE}
+          selectedColor={theme.colors.accent}
         />
-
-        <NativeTabs.Trigger.Label>
-          Главная
-        </NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Label>Главная</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
 
-      {/* Тренировки */}
       <NativeTabs.Trigger name="workouts">
         <NativeTabs.Trigger.Icon
           sf="dumbbell"
           md="fitness_center"
-          selectedColor={PURPLE}
+          selectedColor={theme.colors.accent}
         />
-
-        <NativeTabs.Trigger.Label>
-          Тренировки
-        </NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Label>Тренировки</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
 
-      {/* Питание */}
       <NativeTabs.Trigger name="nutrition">
         <NativeTabs.Trigger.Icon
           sf="fork.knife"
           md="restaurant"
-          selectedColor={PURPLE}
+          selectedColor={theme.colors.accent}
         />
-
-        <NativeTabs.Trigger.Label>
-          Питание
-        </NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Label>Питание</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
 
-      {/* Статистика */}
       <NativeTabs.Trigger name="statistics">
         <NativeTabs.Trigger.Icon
           sf="chart.bar.fill"
           md="bar_chart"
-          selectedColor={PURPLE}
+          selectedColor={theme.colors.accent}
         />
-
-        <NativeTabs.Trigger.Label>
-          Статистика
-        </NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Label>Статистика</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
 
-      {/* Профиль */}
       <NativeTabs.Trigger name="profile">
         <NativeTabs.Trigger.Icon
           sf="person.crop.circle.fill"
           md="person"
-          selectedColor={PURPLE}
+          selectedColor={theme.colors.accent}
         />
-
-        <NativeTabs.Trigger.Label>
-          Профиль
-        </NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Label>Профиль</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
-
-      {/* Скрытый маршрут активной тренировки */}
-      <NativeTabs.Trigger
-        name="active-workout"
-        hidden
-      />
-
-      {/* Скрытый маршрут шаблона Expo */}
-      <NativeTabs.Trigger
-        name="explore"
-        hidden
-      />
     </NativeTabs>
   )
 }

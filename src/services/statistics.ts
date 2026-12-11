@@ -1,10 +1,6 @@
+// Статистика тренировок.
 
-import { API_BASE_URL } from '../config/api'
-import { getAccessToken } from './auth'
-
-// ============================================
-// ОБЩАЯ СТАТИСТИКА
-// ============================================
+import { api } from '@/lib/api-client'
 
 export type WorkoutStatistics = {
   completed_workouts: number
@@ -12,7 +8,6 @@ export type WorkoutStatistics = {
   total_duration_formatted: string
   completed_sets: number
   total_volume_kg: number
-
   previous_period?: {
     completed_workouts: number
     completed_sets: number
@@ -38,7 +33,6 @@ export type PersonalRecord = {
   max_reps_weight_kg?: number
   max_reps_date?: string
   record_history?: RecordHistoryItem[]
-  history?: any[]
 }
 
 export type WorkoutFrequencyItem = {
@@ -51,10 +45,6 @@ export type WorkoutFrequency = {
   monthly: WorkoutFrequencyItem[]
 }
 
-// ============================================
-// СТАТИСТИКА УПРАЖНЕНИЙ
-// ============================================
-
 export type ExerciseStatisticsItem = {
   exercise_name: string
   workouts_count: number
@@ -62,10 +52,6 @@ export type ExerciseStatisticsItem = {
   max_weight_kg: number
   total_volume_kg: number
 }
-
-// ============================================
-// ДИНАМИКА ПРОГРЕССА
-// ============================================
 
 export type ExerciseProgressItem = {
   session_id: number
@@ -90,10 +76,6 @@ export type ProgressSummaryItem = {
   workouts_count: number
 }
 
-// ============================================
-// МЫШЕЧНЫЕ ГРУППЫ
-// ============================================
-
 export type MuscleGroupStatisticsItem = {
   muscle_group: string
   label: string
@@ -103,7 +85,6 @@ export type MuscleGroupStatisticsItem = {
   total_volume_kg: number
 }
 
-// Данные для оценки восстановления.
 export type MuscleGroupRecoveryItem = {
   muscle_group: string
   label: string
@@ -113,14 +94,7 @@ export type MuscleGroupRecoveryItem = {
   workouts_last_7_days: number
 }
 
-// ============================================
-// ОБЩИЕ ФУНКЦИИ ЗАПРОСОВ
-// ============================================
-
-function createDateQuery(
-  dateFrom?: string,
-  dateTo?: string,
-): string {
+function createDateQuery(dateFrom?: string, dateTo?: string): string {
   const params = new URLSearchParams()
 
   if (dateFrom) {
@@ -136,108 +110,41 @@ function createDateQuery(
   return query ? `?${query}` : ''
 }
 
-async function statisticsRequest<T>(
-  path: string,
-): Promise<T> {
-  const token = await getAccessToken()
-
-  if (!token) {
-    throw new Error('Необходимо авторизоваться')
-  }
-
-  const response = await fetch(
-    `${API_BASE_URL}${path}`,
-    {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/json',
-      },
-    },
-  )
-
-  if (!response.ok) {
-    let message = `Ошибка сервера: ${response.status}`
-
-    try {
-      const errorData = await response.json()
-
-      if (typeof errorData.detail === 'string') {
-        message = errorData.detail
-      }
-    } catch {
-      // Используем стандартное сообщение.
-    }
-
-    throw new Error(message)
-  }
-
-  return response.json() as Promise<T>
-}
-
-// ============================================
-// 1. ОБЩАЯ СТАТИСТИКА
-// ============================================
-
 export function getStatistics(
   dateFrom?: string,
   dateTo?: string,
 ): Promise<WorkoutStatistics> {
-  const query = createDateQuery(dateFrom, dateTo)
-
-  return statisticsRequest<WorkoutStatistics>(
-    `/training/statistics${query}`,
+  return api.get<WorkoutStatistics>(
+    `/training/statistics${createDateQuery(dateFrom, dateTo)}`,
   )
 }
-
-// ============================================
-// 2. ЛИЧНЫЕ РЕКОРДЫ
-// ============================================
 
 export function getPersonalRecords(
   dateFrom?: string,
   dateTo?: string,
 ): Promise<PersonalRecord[]> {
-  const query = createDateQuery(dateFrom, dateTo)
-
-  return statisticsRequest<PersonalRecord[]>(
-    `/training/statistics/records${query}`,
+  return api.get<PersonalRecord[]>(
+    `/training/statistics/records${createDateQuery(dateFrom, dateTo)}`,
   )
 }
-
-// ============================================
-// 3. ЧАСТОТА ТРЕНИРОВОК
-// ============================================
 
 export function getWorkoutFrequency(
   dateFrom?: string,
   dateTo?: string,
 ): Promise<WorkoutFrequency> {
-  const query = createDateQuery(dateFrom, dateTo)
-
-  return statisticsRequest<WorkoutFrequency>(
-    `/training/statistics/frequency${query}`,
+  return api.get<WorkoutFrequency>(
+    `/training/statistics/frequency${createDateQuery(dateFrom, dateTo)}`,
   )
 }
-
-// ============================================
-// 4. СТАТИСТИКА ОТДЕЛЬНЫХ УПРАЖНЕНИЙ
-// ============================================
 
 export function getExerciseStatistics(
   dateFrom?: string,
   dateTo?: string,
 ): Promise<ExerciseStatisticsItem[]> {
-  const query = createDateQuery(dateFrom, dateTo)
-
-  return statisticsRequest<ExerciseStatisticsItem[]>(
-    `/training/statistics/exercises${query}`,
+  return api.get<ExerciseStatisticsItem[]>(
+    `/training/statistics/exercises${createDateQuery(dateFrom, dateTo)}`,
   )
 }
-
-// ============================================
-// 5. ДИНАМИКА ПРОГРЕССА УПРАЖНЕНИЯ
-// ============================================
 
 export function getExerciseProgress(
   exerciseName: string,
@@ -256,48 +163,31 @@ export function getExerciseProgress(
     params.append('date_to', dateTo)
   }
 
-  return statisticsRequest<ExerciseProgressItem[]>(
+  return api.get<ExerciseProgressItem[]>(
     `/training/statistics/progress?${params.toString()}`,
   )
 }
-
-// ============================================
-// 6. СВОДКА ПРОГРЕССА ПО УПРАЖНЕНИЯМ
-// ============================================
 
 export function getProgressSummary(
   dateFrom?: string,
   dateTo?: string,
 ): Promise<ProgressSummaryItem[]> {
-  const query = createDateQuery(dateFrom, dateTo)
-
-  return statisticsRequest<ProgressSummaryItem[]>(
-    `/training/statistics/progress/summary${query}`,
+  return api.get<ProgressSummaryItem[]>(
+    `/training/statistics/progress/summary${createDateQuery(dateFrom, dateTo)}`,
   )
 }
-
-// ============================================
-// 7. НАГРУЗКА НА МЫШЕЧНЫЕ ГРУППЫ
-// ============================================
 
 export function getMuscleGroupStatistics(
   dateFrom?: string,
   dateTo?: string,
 ): Promise<MuscleGroupStatisticsItem[]> {
-  const query = createDateQuery(dateFrom, dateTo)
-
-  return statisticsRequest<MuscleGroupStatisticsItem[]>(
-    `/training/statistics/muscle-groups${query}`,
+  return api.get<MuscleGroupStatisticsItem[]>(
+    `/training/statistics/muscle-groups${createDateQuery(dateFrom, dateTo)}`,
   )
 }
 
-// ============================================
-// 8. ВОССТАНОВЛЕНИЕ МЫШЕЧНЫХ ГРУПП
-// ============================================
-
-export function getMuscleGroupRecovery():
-  Promise<MuscleGroupRecoveryItem[]> {
-  return statisticsRequest<MuscleGroupRecoveryItem[]>(
+export function getMuscleGroupRecovery(): Promise<MuscleGroupRecoveryItem[]> {
+  return api.get<MuscleGroupRecoveryItem[]>(
     '/training/statistics/recovery',
   )
 }

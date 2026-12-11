@@ -1,37 +1,48 @@
+// Глобальное состояние авторизации Coach.
+
+import { useQueryClient } from '@tanstack/react-query'
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
   type ReactNode,
 } from 'react'
 
+import { setUnauthorizedHandler } from '@/lib/api-client'
 import {
   getCurrentUser,
   logout as clearAuthToken,
   type CoachUser,
 } from '@/services/auth'
 
-type AuthContextType = {
+type AuthContextValue = {
   user: CoachUser | null
   isLoading: boolean
   setAuthenticatedUser: (user: CoachUser) => void
   signOut: () => Promise<void>
 }
 
-const AuthContext = createContext<AuthContextType | undefined>(
-  undefined
-)
+const AuthContext = createContext<AuthContextValue | undefined>(undefined)
 
-export function AuthProvider({
-  children,
-}: {
-  children: ReactNode
-}) {
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient()
   const [user, setUser] = useState<CoachUser | null>(null)
   const [isLoading, setIsLoading] = useState(true)
 
-  // При запуске восстанавливаем авторизацию.
+  // 401 из любого запроса → выходим и показываем экран входа.
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setUser(null)
+      queryClient.clear()
+    })
+
+    return () => setUnauthorizedHandler(null)
+  }, [queryClient])
+
+  // Восстанавливаем сессию при запуске приложения.
   useEffect(() => {
     let isMounted = true
 
@@ -43,10 +54,7 @@ export function AuthProvider({
           setUser(currentUser)
         }
       } catch (error) {
-        console.warn(
-          'Не удалось восстановить авторизацию:',
-          error
-        )
+        console.warn('Не удалось восстановить авторизацию:', error)
 
         if (isMounted) {
           setUser(null)
@@ -58,46 +66,48 @@ export function AuthProvider({
       }
     }
 
-    restoreAuthentication()
+    void restoreAuthentication()
 
     return () => {
       isMounted = false
     }
   }, [])
 
-  // Сохраняем пользователя после успешного входа.
-  function setAuthenticatedUser(authenticatedUser: CoachUser) {
-    setUser(authenticatedUser)
-  }
+  const setAuthenticatedUser = useCallback(
+    (authenticatedUser: CoachUser) => {
+      // После смены аккаунта старые данные не должны оставаться в кэше.
+      queryClient.clear()
+      setUser(authenticatedUser)
+    },
+    [queryClient],
+  )
 
-  // Полностью завершаем пользовательскую сессию на устройстве.
-  async function signOut() {
+  const signOut = useCallback(async () => {
     await clearAuthToken()
+    queryClient.clear()
     setUser(null)
-  }
+  }, [queryClient])
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      user,
+      isLoading,
+      setAuthenticatedUser,
+      signOut,
+    }),
+    [user, isLoading, setAuthenticatedUser, signOut],
+  )
 
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        isLoading,
-        setAuthenticatedUser,
-        signOut,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+    <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
   )
 }
 
-// Получение данных авторизации из любого экрана приложения.
-export function useAuth() {
+export function useAuth(): AuthContextValue {
   const context = useContext(AuthContext)
 
   if (!context) {
-    throw new Error(
-      'useAuth должен использоваться внутри AuthProvider'
-    )
+    throw new Error('useAuth должен использоваться внутри AuthProvider')
   }
 
   return context
