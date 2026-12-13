@@ -46,6 +46,7 @@ export const queryKeys = {
       ['nutrition', 'history', from, to] as const,
   },
   calendar: {
+    all: ['calendar'] as const,
     range: (from: string, to: string) =>
       ['calendar', from, to] as const,
   },

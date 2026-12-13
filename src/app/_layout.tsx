@@ -9,18 +9,20 @@ import {
 } from 'expo-router'
 import * as SplashScreen from 'expo-splash-screen'
 import { StatusBar } from 'expo-status-bar'
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { ActivityIndicator, StyleSheet, View } from 'react-native'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon'
 import AuthScreen from '@/components/auth-screen'
 import { AppText } from '@/components/ui'
+import { WorkoutReminderSync } from '@/components/workout-reminder-sync'
 import {
   AuthProvider,
   useAuth,
 } from '@/contexts/auth-context'
 import { queryClient } from '@/lib/query-client'
+import { configureNotifications } from '@/services/notifications'
 import { ThemeProvider, useTheme } from '@/theme'
 
 // Не прячем системную заставку до первого кадра приложения.
@@ -80,25 +82,34 @@ function RootNavigator() {
       ) : !user ? (
         <AuthScreen onAuthenticated={setAuthenticatedUser} />
       ) : (
-        <Stack
-          screenOptions={{
-            headerShown: false,
-            contentStyle: { backgroundColor: theme.colors.background },
-            animation: 'slide_from_right',
-          }}
-        >
-          <Stack.Screen name="(tabs)" />
-          <Stack.Screen
-            name="active-workout"
-            options={{ gestureEnabled: false }}
-          />
-        </Stack>
+        <>
+          <WorkoutReminderSync />
+
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              contentStyle: { backgroundColor: theme.colors.background },
+              animation: 'slide_from_right',
+            }}
+          >
+            <Stack.Screen name="(tabs)" />
+            <Stack.Screen
+              name="active-workout"
+              options={{ gestureEnabled: false }}
+            />
+            <Stack.Screen name="calendar" />
+          </Stack>
+        </>
       )}
     </RouterThemeProvider>
   )
 }
 
 export default function RootLayout() {
+  useEffect(() => {
+    configureNotifications()
+  }, [])
+
   return (
     <SafeAreaProvider>
       <ThemeProvider>

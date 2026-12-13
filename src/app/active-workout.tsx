@@ -1,20 +1,31 @@
+// Экран активной тренировки: подходы, отдых, автосохранение и завершение.
 
+import { Ionicons } from '@expo/vector-icons'
+import { useQueryClient } from '@tanstack/react-query'
+import { router, useLocalSearchParams } from 'expo-router'
 import { useEffect, useState } from 'react'
-
 import {
-  ActivityIndicator,
   Alert,
   Pressable,
-  ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   View,
 } from 'react-native'
 
-import { SafeAreaView } from 'react-native-safe-area-context'
-import { router, useLocalSearchParams } from 'expo-router'
-
+import {
+  AppText,
+  Badge,
+  Button,
+  Card,
+  ErrorState,
+  IconButton,
+  LoadingState,
+  ProgressBar,
+  Screen,
+} from '@/components/ui'
+import { parseServerDateTime } from '@/lib/dates'
+import { formatClock } from '@/lib/format'
+import { queryKeys } from '@/lib/query-keys'
 import {
   completeWorkoutSet,
   finishWorkoutSession,
@@ -24,35 +35,14 @@ import {
   type SessionExercise,
   type WorkoutSet,
 } from '@/services/sessions'
-
-const COLORS = {
-  background: '#0B0A10',
-  card: '#15131D',
-  purple: '#A78BFA',
-  text: '#F5F3FA',
-  secondary: '#9691A5',
-  border: '#292433',
-  green: '#70D6A0',
-  red: '#FF7D91',
-}
+import { makeStyles, useTheme } from '@/theme'
 
 type SetInput = {
   weight: string
   reps: string
 }
 
-// Перевод секунд в формат MM:SS.
-function formatTime(seconds: number) {
-  const minutes = Math.floor(seconds / 60)
-  const remainingSeconds = seconds % 60
-
-  return `${String(minutes).padStart(2, '0')}:${String(
-    remainingSeconds
-  ).padStart(2, '0')}`
-}
-
-// Продолжительность тренировки в формате HH:MM:SS.
-function formatDuration(seconds: number) {
+function formatLongDuration(seconds: number): string {
   const hours = Math.floor(seconds / 3600)
   const minutes = Math.floor((seconds % 3600) / 60)
   const rest = seconds % 60
@@ -64,38 +54,35 @@ function formatDuration(seconds: number) {
   ].join(':')
 }
 
-function isSetCompleted(set: WorkoutSet) {
+function isSetCompleted(set: WorkoutSet): boolean {
   return set.is_completed === true || set.is_completed === 1
 }
 
-// Основной экран активной тренировки.
 export default function ActiveWorkoutScreen() {
-  const { sessionId: rawSessionId } =
-    useLocalSearchParams<{ sessionId?: string }>()
+  const theme = useTheme()
+  const styles = useStyles()
+  const queryClient = useQueryClient()
+  const { sessionId: rawSessionId } = useLocalSearchParams<{
+    sessionId?: string
+  }>()
 
   const sessionId = Number(rawSessionId)
 
-  const [data, setData] =
-    useState<WorkoutSessionDetails | null>(null)
-
-  const [inputs, setInputs] =
-    useState<Record<number, SetInput>>({})
-
+  const [data, setData] = useState<WorkoutSessionDetails | null>(null)
+  const [inputs, setInputs] = useState<Record<number, SetInput>>({})
   const [isLoading, setIsLoading] = useState(true)
   const [isFinishing, setIsFinishing] = useState(false)
   const [savingSetId, setSavingSetId] = useState<number | null>(null)
-  const [autosaveStatus, setAutosaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
-
+  const [autosaveStatus, setAutosaveStatus] = useState<
+    'idle' | 'saving' | 'saved' | 'error'
+  >('idle')
   const [error, setError] = useState('')
   const [actionError, setActionError] = useState('')
 
-  // Таймер продолжительности тренировки.
+  // Часы для таймера тренировки и отдыха.
   const [now, setNow] = useState(Date.now())
-
-  // Таймер отдыха.
   const [restUntil, setRestUntil] = useState<number | null>(null)
 
-  // Загружаем тренировку с сервера.
   useEffect(() => {
     let isMounted = true
 
@@ -112,11 +99,12 @@ export default function ActiveWorkoutScreen() {
 
         const result = await getWorkoutSession(sessionId)
 
-        if (!isMounted) return
+        if (!isMounted) {
+          return
+        }
 
         setData(result)
 
-        // Заполняем поля фактических подходов.
         const initialInputs: Record<number, SetInput> = {}
 
         result.exercises.forEach((exercise) => {
@@ -131,11 +119,8 @@ export default function ActiveWorkoutScreen() {
                   : exercise.planned_weight != null
                     ? String(exercise.planned_weight)
                     : '',
-
               reps:
-                set.reps != null
-                  ? String(set.reps)
-                  : plannedReps,
+                set.reps != null ? String(set.reps) : plannedReps,
             }
           })
         })
@@ -146,7 +131,7 @@ export default function ActiveWorkoutScreen() {
           setError(
             err instanceof Error
               ? err.message
-              : 'Не удалось загрузить тренировку.'
+              : 'Не удалось загрузить тренировку.',
           )
         }
       } finally {
@@ -163,46 +148,55 @@ export default function ActiveWorkoutScreen() {
     }
   }, [sessionId])
 
-  // Обновляем часы каждую секунду.
   useEffect(() => {
-    if (!data) return
+    if (!data) {
+      return
+    }
 
-    const interval = setInterval(() => {
-      setNow(Date.now())
-    }, 1000)
+    const interval = setInterval(() => setNow(Date.now()), 1000)
 
     return () => clearInterval(interval)
   }, [data])
 
-  // Автоматически сохраняем введённые значения подходов на сервер.
-  // Небольшая задержка не отправляет запрос на каждую нажатую клавишу.
+  // Автосохранение черновиков с задержкой.
   useEffect(() => {
-    if (!data || isLoading) return
+    if (!data || isLoading) {
+      return
+    }
 
     const timeout = setTimeout(async () => {
       const pending = data.exercises.flatMap((exercise) =>
         exercise.sets
           .filter((set) => !isSetCompleted(set))
           .map((set) => ({ set, input: inputs[set.id] }))
-          .filter(({ input }) => Boolean(input))
+          .filter(({ input }) => Boolean(input)),
       )
 
-      if (pending.length === 0) return
+      if (pending.length === 0) {
+        return
+      }
 
       try {
         setAutosaveStatus('saving')
+
         for (const { set, input } of pending) {
           const weight = parseWeight(input!.weight)
           const reps = parseReps(input!.reps)
-          // Пустые поля не отправляем, чтобы не затирать сохранённые значения.
-          if (weight === null && reps === null) continue
+
+          if (weight === null && reps === null) {
+            continue
+          }
+
           await saveWorkoutSetDraft(set.id, weight, reps)
         }
+
         setAutosaveStatus('saved')
       } catch (err) {
         setAutosaveStatus('error')
         setActionError(
-          err instanceof Error ? err.message : 'Не удалось автоматически сохранить подход.'
+          err instanceof Error
+            ? err.message
+            : 'Не удалось автоматически сохранить подход.',
         )
       }
     }, 800)
@@ -210,48 +204,35 @@ export default function ActiveWorkoutScreen() {
     return () => clearTimeout(timeout)
   }, [data, inputs, isLoading])
 
-  // Продолжительность тренировки.
   const startedAt = data
-    ? new Date(
-        data.session.started_at.replace(' ', 'T')
-      ).getTime()
+    ? parseServerDateTime(data.session.started_at).getTime()
     : now
 
-  const duration = Math.max(
-    0,
-    Math.floor((now - startedAt) / 1000)
-  )
+  const duration = Math.max(0, Math.floor((now - startedAt) / 1000))
 
-  // Статистика подходов.
   const totalSets =
     data?.exercises.reduce(
       (total, exercise) => total + exercise.sets.length,
-      0
+      0,
     ) ?? 0
 
   const completedSets =
     data?.exercises.reduce(
       (total, exercise) =>
-        total +
-        exercise.sets.filter(isSetCompleted).length,
-      0
+        total + exercise.sets.filter(isSetCompleted).length,
+      0,
     ) ?? 0
 
-  const progress =
-    totalSets > 0
-      ? Math.round((completedSets / totalSets) * 100)
-      : 0
+  const progress = totalSets > 0 ? completedSets / totalSets : 0
 
-  // Оставшееся время отдыха.
   const restRemaining = restUntil
     ? Math.max(0, Math.ceil((restUntil - now) / 1000))
     : 0
 
-  // Изменение полей подхода.
   function updateInput(
     setId: number,
     field: keyof SetInput,
-    value: string
+    value: string,
   ) {
     setInputs((previous) => ({
       ...previous,
@@ -263,115 +244,116 @@ export default function ActiveWorkoutScreen() {
     }))
   }
 
-  // Копируем вес и повторения из предыдущего подхода этого упражнения.
   function copyPreviousSet(exercise: SessionExercise, set: WorkoutSet) {
-    const currentIndex = exercise.sets.findIndex((item) => item.id === set.id)
-    if (currentIndex <= 0) return
+    const currentIndex = exercise.sets.findIndex(
+      (item) => item.id === set.id,
+    )
+
+    if (currentIndex <= 0) {
+      return
+    }
 
     const previousSet = exercise.sets[currentIndex - 1]
     const previousInput = inputs[previousSet.id]
+
     setInputs((current) => ({
       ...current,
       [set.id]: {
-        weight: previousInput?.weight ?? (previousSet.weight != null ? String(previousSet.weight) : ''),
-        reps: previousInput?.reps ?? (previousSet.reps != null ? String(previousSet.reps) : ''),
+        weight:
+          previousInput?.weight ??
+          (previousSet.weight != null ? String(previousSet.weight) : ''),
+        reps:
+          previousInput?.reps ??
+          (previousSet.reps != null ? String(previousSet.reps) : ''),
       },
     }))
   }
 
-  // Проверка введённого веса.
   function parseWeight(value: string): number | null {
-    if (!value.trim()) return null
+    if (!value.trim()) {
+      return null
+    }
 
     const parsed = Number(value.trim().replace(',', '.'))
 
     if (!Number.isFinite(parsed) || parsed < 0) {
-      throw new Error('Введи корректный вес. Минимальное значение — 0.')
+      throw new Error('Введи корректный вес. Минимум — 0.')
     }
 
     return parsed
   }
 
-  // Проверка количества повторений.
   function parseReps(value: string): number | null {
-    if (!value.trim()) return null
+    if (!value.trim()) {
+      return null
+    }
 
     const parsed = Number(value.trim())
 
     if (!Number.isInteger(parsed) || parsed < 1) {
-      throw new Error('Количество повторений должно быть целым числом от 1.')
+      throw new Error('Повторения — целое число от 1.')
     }
 
     return parsed
   }
 
-  // Сохранение черновика подхода.
   async function handleSaveDraft(set: WorkoutSet) {
-    if (savingSetId !== null) return
+    if (savingSetId !== null) {
+      return
+    }
 
     try {
       setActionError('')
       setSavingSetId(set.id)
 
-      const input = inputs[set.id] ?? {
-        weight: '',
-        reps: '',
-      }
-
+      const input = inputs[set.id] ?? { weight: '', reps: '' }
       const weight = parseWeight(input.weight)
       const reps = parseReps(input.reps)
 
       await saveWorkoutSetDraft(set.id, weight, reps)
-
-      Alert.alert(
-        'Сохранено',
-        'Данные подхода сохранены. Его можно завершить позже.'
-      )
+      setAutosaveStatus('saved')
+      Alert.alert('Сохранено', 'Черновик подхода сохранён.')
     } catch (err) {
       setActionError(
-        err instanceof Error
-          ? err.message
-          : 'Не удалось сохранить подход.'
+        err instanceof Error ? err.message : 'Не удалось сохранить подход.',
       )
     } finally {
       setSavingSetId(null)
     }
   }
 
-  // Отметка подхода выполненным.
   async function handleCompleteSet(
     exercise: SessionExercise,
-    set: WorkoutSet
+    set: WorkoutSet,
   ) {
-    if (savingSetId !== null || isSetCompleted(set)) return
+    if (savingSetId !== null || isSetCompleted(set)) {
+      return
+    }
 
     try {
       setActionError('')
       setSavingSetId(set.id)
 
-      const input = inputs[set.id] ?? {
-        weight: '',
-        reps: '',
-      }
-
+      const input = inputs[set.id] ?? { weight: '', reps: '' }
       const weight = parseWeight(input.weight)
       const reps = parseReps(input.reps)
 
       if (weight === null) {
         throw new Error(
-          'Укажи вес. Для упражнений без отягощения введи 0.'
+          'Укажи вес. Для упражнений без отягощения введи 0.',
         )
       }
 
       if (reps === null) {
-        throw new Error('Укажи количество выполненных повторений.')
+        throw new Error('Укажи количество повторений.')
       }
 
       await completeWorkoutSet(set.id, weight, reps)
 
-      // Обновляем состояние после ответа сервера.
       setData((previous) => {
-        if (!previous) return previous
+        if (!previous) {
+          return previous
+        }
 
         return {
           ...previous,
@@ -379,249 +361,261 @@ export default function ActiveWorkoutScreen() {
             ...item,
             sets: item.sets.map((currentSet) =>
               currentSet.id === set.id
-                ? {
-                    ...currentSet,
-                    weight,
-                    reps,
-                    is_completed: 1,
-                  }
-                : currentSet
+                ? { ...currentSet, weight, reps, is_completed: 1 }
+                : currentSet,
             ),
           })),
         }
       })
 
-      // Запускаем отдых после выполненного подхода.
       if (exercise.rest_seconds > 0) {
-        setRestUntil(
-          Date.now() + exercise.rest_seconds * 1000
-        )
+        setRestUntil(Date.now() + exercise.rest_seconds * 1000)
       }
     } catch (err) {
       setActionError(
         err instanceof Error
           ? err.message
-          : 'Не удалось отметить подход.'
+          : 'Не удалось отметить подход.',
       )
     } finally {
       setSavingSetId(null)
     }
   }
 
-  // Завершение тренировки.
   function handleFinish() {
-    if (isFinishing || !data) return
+    if (isFinishing || !data) {
+      return
+    }
 
     Alert.alert(
       'Завершить тренировку?',
-      `Выполнено ${completedSets} из ${totalSets} подходов. Тренировка будет сохранена в историю.`,
+      `Выполнено ${completedSets} из ${totalSets} подходов. Тренировка сохранится в историю.`,
       [
-        {
-          text: 'Продолжить',
-          style: 'cancel',
-        },
-        {
-          text: 'Завершить',
-          onPress: () => {
-            void confirmFinish()
-          },
-        },
-      ]
+        { text: 'Продолжить', style: 'cancel' },
+        { text: 'Завершить', onPress: () => void confirmFinish() },
+      ],
     )
   }
 
   async function confirmFinish() {
-    if (!data || isFinishing) return
+    if (!data || isFinishing) {
+      return
+    }
 
     try {
       setIsFinishing(true)
       setActionError('')
 
-      const result = await finishWorkoutSession(
-        data.session.id
-      )
+      const result = await finishWorkoutSession(data.session.id)
+
+      // После завершения обновляем все производные данные, иначе
+      // главная, статистика и календарь какое-то время показывают старые цифры.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['statistics'] }),
+        queryClient.invalidateQueries({ queryKey: ['sessions'] }),
+        queryClient.invalidateQueries({ queryKey: ['calendar'] }),
+      ])
+
+      // Возвращаемся к тренировкам сразу, не дожидаясь нажатия в алерте.
+      router.replace('/workouts')
 
       Alert.alert(
         'Тренировка завершена!',
-        `Время: ${result.duration_formatted}\nВыполнено подходов: ${completedSets} из ${totalSets}`,
-        [
-          {
-            text: 'Отлично',
-            onPress: () => router.replace('/workouts'),
-          },
-        ]
+        `Время: ${result.duration_formatted}\nПодходов: ${completedSets} из ${totalSets}`,
       )
     } catch (err) {
       setActionError(
         err instanceof Error
           ? err.message
-          : 'Не удалось завершить тренировку.'
+          : 'Не удалось завершить тренировку.',
       )
     } finally {
       setIsFinishing(false)
     }
   }
 
-  // Состояние загрузки.
   if (isLoading) {
     return (
-      <SafeAreaView style={styles.centered}>
-        <ActivityIndicator size="large" color={COLORS.purple} />
-        <Text style={styles.loadingText}>
-          Загружаем тренировку...
-        </Text>
-      </SafeAreaView>
+      <Screen scroll={false}>
+        <LoadingState title="Загружаем тренировку…" />
+      </Screen>
     )
   }
 
-  // Ошибка загрузки.
   if (error || !data) {
     return (
-      <SafeAreaView style={styles.centered}>
-        <Text style={styles.errorTitle}>
-          Не удалось открыть тренировку
-        </Text>
-
-        <Text style={styles.errorText}>
-          {error || 'Данные тренировки не найдены.'}
-        </Text>
-
-        <Pressable
-          style={styles.backButton}
-          onPress={() => router.replace('/workouts')}
-        >
-          <Text style={styles.backButtonText}>
-            Вернуться к тренировкам
-          </Text>
-        </Pressable>
-      </SafeAreaView>
+      <Screen scroll={false}>
+        <ErrorState
+          title="Не удалось открыть тренировку"
+          description={error || 'Данные тренировки не найдены.'}
+          onRetry={() => router.replace('/workouts')}
+        />
+      </Screen>
     )
   }
 
   return (
-    <SafeAreaView
-      style={styles.container}
-      edges={['top']}
-    >
-      <ScrollView
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Заголовок */}
-        <Text style={styles.tag}>COACH • ACTIVE SESSION</Text>
+    <Screen>
+      <View style={styles.header}>
+        <IconButton
+          icon="chevron-back"
+          variant="ghost"
+          onPress={() => router.back()}
+          accessibilityLabel="Назад"
+        />
 
-        <Text style={styles.title}>
-          Тренировка
-        </Text>
+        <View style={styles.flex}>
+          <AppText variant="overline" tone="accent">
+            COACH • ACTIVE SESSION
+          </AppText>
+          <AppText variant="title">Тренировка</AppText>
+        </View>
 
-        <Text style={styles.subtitle}>
-          Сосредоточься на каждом подходе.
-        </Text>
+        <Badge
+          label={`${completedSets}/${totalSets}`}
+          tone={completedSets === totalSets ? 'success' : 'accent'}
+        />
+      </View>
 
-        <Text style={{ color: autosaveStatus === 'error' ? COLORS.red : COLORS.secondary, fontSize: 11, marginTop: 7 }}>
-          {autosaveStatus === 'saving' ? 'Сохраняем изменения…' : autosaveStatus === 'saved' ? '✓ Изменения автоматически сохранены' : autosaveStatus === 'error' ? 'Не удалось сохранить автоматически' : 'Автосохранение включено'}
-        </Text>
+      <AppText variant="caption" tone="muted" style={styles.autosave}>
+        {autosaveStatus === 'saving'
+          ? 'Сохраняем изменения…'
+          : autosaveStatus === 'saved'
+            ? 'Изменения автоматически сохранены'
+            : autosaveStatus === 'error'
+              ? 'Не удалось сохранить автоматически'
+              : 'Автосохранение включено'}
+      </AppText>
 
-        {/* Таймер тренировки */}
-        <View style={styles.timerCard}>
-          <Text style={styles.timerLabel}>
-            ВРЕМЯ ТРЕНИРОВКИ
-          </Text>
-
-          <Text style={styles.timerValue}>
-            {formatDuration(duration)}
-          </Text>
-
-          <View style={styles.progressHeader}>
-            <Text style={styles.progressLabel}>
-              Выполнено подходов
-            </Text>
-
-            <Text style={styles.progressValue}>
-              {completedSets}/{totalSets}
-            </Text>
+      <Card style={styles.timerCard}>
+        <View style={styles.timerRow}>
+          <View>
+            <AppText variant="overline" tone="muted">
+              ВРЕМЯ ТРЕНИРОВКИ
+            </AppText>
+            <AppText style={styles.timerValue}>
+              {formatLongDuration(duration)}
+            </AppText>
           </View>
 
-          <View style={styles.progressTrack}>
-            <View
-              style={[
-                styles.progressFill,
-                { width: `${progress}%` },
-              ]}
+          <View style={styles.timerIcon}>
+            <Ionicons
+              name="stopwatch-outline"
+              size={22}
+              color={theme.colors.accent}
             />
           </View>
         </View>
 
-        {/* Таймер отдыха */}
-        {restUntil !== null && restRemaining > 0 && (
-          <View style={styles.restCard}>
-            <View style={styles.restInfo}>
-              <Text style={styles.restLabel}>
-                ВРЕМЯ ОТДЫХА
-              </Text>
+        <View style={styles.progressHeader}>
+          <AppText variant="caption" tone="secondary">
+            Выполнено подходов
+          </AppText>
+          <AppText variant="caption" tone="accent">
+            {completedSets} / {totalSets}
+          </AppText>
+        </View>
 
-              <Text style={styles.restValue}>
-                {formatTime(restRemaining)}
-              </Text>
-            </View>
+        <ProgressBar value={progress} height={8} />
+      </Card>
 
-            <Pressable
-              style={styles.skipRestButton}
-              onPress={() => setRestUntil(null)}
-            >
-              <Text style={styles.skipRestText}>
-                Пропустить
-              </Text>
-            </Pressable>
+      {restUntil !== null && restRemaining > 0 ? (
+        <Card variant="accent" style={styles.restCard}>
+          <View style={styles.restInfo}>
+            <AppText variant="overline" tone="accent">
+              ВРЕМЯ ОТДЫХА
+            </AppText>
+            <AppText style={styles.restValue}>
+              {formatClock(restRemaining)}
+            </AppText>
           </View>
-        )}
 
-        {/* Ошибка действия */}
-        {!!actionError && (
-          <View style={styles.actionErrorCard}>
-            <Text style={styles.actionErrorText}>
+          <Button
+            label="Пропустить"
+            variant="soft"
+            size="sm"
+            onPress={() => setRestUntil(null)}
+          />
+        </Card>
+      ) : null}
+
+      {actionError ? (
+        <Card style={styles.errorCard}>
+          <View style={styles.errorRow}>
+            <Ionicons
+              name="alert-circle-outline"
+              size={18}
+              color={theme.colors.danger}
+            />
+            <AppText variant="caption" tone="danger" style={styles.flex}>
               {actionError}
-            </Text>
+            </AppText>
           </View>
-        )}
+        </Card>
+      ) : null}
 
-        {/* Список упражнений */}
-        <Text style={styles.sectionTitle}>
-          Упражнения
-        </Text>
+      <View style={styles.section}>
+        <AppText variant="heading">Упражнения</AppText>
 
         {data.exercises.map((exercise, exerciseIndex) => {
           const exerciseCompleted = exercise.sets.filter(
-            isSetCompleted
+            isSetCompleted,
           ).length
 
           return (
-            <View
-              key={exercise.id}
-              style={styles.exerciseCard}
-            >
+            <Card key={exercise.id} style={styles.exerciseCard}>
               <View style={styles.exerciseHeader}>
-                <View style={styles.exerciseNumber}>
-                  <Text style={styles.exerciseNumberText}>
+                <View
+                  style={[
+                    styles.exerciseNumber,
+                    { backgroundColor: theme.colors.accentSoft },
+                  ]}
+                >
+                  <AppText variant="bodyStrong" tone="accent">
                     {exerciseIndex + 1}
-                  </Text>
+                  </AppText>
                 </View>
 
-                <View style={styles.exerciseInfo}>
-                  <Text style={styles.exerciseTitle}>
-                    {exercise.name}
-                  </Text>
-
-                  <Text style={styles.exerciseSubtitle}>
-                    {exerciseCompleted}/{exercise.sets.length} подходов выполнено
-                  </Text>
+                <View style={styles.flex}>
+                  <AppText variant="bodyStrong">{exercise.name}</AppText>
+                  <AppText variant="caption" tone="muted">
+                    {exerciseCompleted}/{exercise.sets.length} подходов ·{' '}
+                    {exercise.planned_reps} повторов
+                  </AppText>
                 </View>
+
+                {exerciseCompleted === exercise.sets.length ? (
+                  <Ionicons
+                    name="checkmark-circle"
+                    size={20}
+                    color={theme.colors.success}
+                  />
+                ) : null}
               </View>
 
               <View style={styles.setsHeader}>
-                <Text style={styles.setColumn}>ПОДХОД</Text>
-                <Text style={styles.setColumn}>ВЕС, КГ</Text>
-                <Text style={styles.setColumn}>ПОВТОРЫ</Text>
+                <AppText
+                  variant="overline"
+                  tone="muted"
+                  style={styles.setNumberColumn}
+                >
+                  №
+                </AppText>
+                <AppText
+                  variant="overline"
+                  tone="muted"
+                  style={styles.inputColumn}
+                >
+                  ВЕС
+                </AppText>
+                <AppText
+                  variant="overline"
+                  tone="muted"
+                  style={styles.inputColumn}
+                >
+                  ПОВТОРЫ
+                </AppText>
+                <View style={styles.actionColumn} />
               </View>
 
               {exercise.sets.map((set) => {
@@ -629,7 +623,6 @@ export default function ActiveWorkoutScreen() {
                   weight: '',
                   reps: '',
                 }
-
                 const completed = isSetCompleted(set)
                 const isSaving = savingSetId === set.id
 
@@ -638,510 +631,308 @@ export default function ActiveWorkoutScreen() {
                     key={set.id}
                     style={[
                       styles.setRow,
-                      completed && styles.completedSetRow,
+                      completed && {
+                        backgroundColor: theme.colors.successSoft,
+                        borderRadius: theme.radii.sm,
+                      },
                     ]}
                   >
-                    <View style={styles.setNumber}>
-                      <Text style={styles.setNumberText}>
-                        {set.set_number}
-                      </Text>
-                    </View>
+                    <AppText
+                      variant="label"
+                      tone={completed ? 'success' : 'secondary'}
+                      style={styles.setNumberColumn}
+                    >
+                      {set.set_number}
+                    </AppText>
 
                     <TextInput
-                      style={[
-                        styles.setInput,
-                        completed && styles.completedInput,
-                      ]}
                       value={input.weight}
                       onChangeText={(value) =>
                         updateInput(set.id, 'weight', value)
                       }
                       keyboardType="decimal-pad"
                       placeholder="0"
-                      placeholderTextColor="#777789"
+                      placeholderTextColor={theme.colors.textMuted}
                       editable={!completed && !isSaving}
+                      style={[
+                        styles.setInput,
+                        {
+                          backgroundColor: completed
+                            ? 'transparent'
+                            : theme.colors.input,
+                          borderColor: theme.colors.border,
+                          color: completed
+                            ? theme.colors.success
+                            : theme.colors.text,
+                        },
+                      ]}
                     />
 
                     <TextInput
-                      style={[
-                        styles.setInput,
-                        completed && styles.completedInput,
-                      ]}
                       value={input.reps}
                       onChangeText={(value) =>
                         updateInput(set.id, 'reps', value)
                       }
                       keyboardType="number-pad"
                       placeholder={exercise.planned_reps}
-                      placeholderTextColor="#777789"
+                      placeholderTextColor={theme.colors.textMuted}
                       editable={!completed && !isSaving}
+                      style={[
+                        styles.setInput,
+                        {
+                          backgroundColor: completed
+                            ? 'transparent'
+                            : theme.colors.input,
+                          borderColor: theme.colors.border,
+                          color: completed
+                            ? theme.colors.success
+                            : theme.colors.text,
+                        },
+                      ]}
                     />
 
-                    {!completed && set.set_number > 1 && (
-                      <Pressable
-                        onPress={() => copyPreviousSet(exercise, set)}
-                        style={{ backgroundColor: '#292434', paddingHorizontal: 7, paddingVertical: 6, borderRadius: 7 }}
-                      >
-                        <Text style={{ color: '#C9B6F2', fontSize: 9, fontWeight: '800' }}>Копия</Text>
-                      </Pressable>
-                    )}
-
-                    <View style={styles.setStatus}>
+                    <View style={styles.actionColumn}>
                       {completed ? (
-                        <Text style={styles.completedIcon}>✓</Text>
+                        <Ionicons
+                          name="checkmark"
+                          size={20}
+                          color={theme.colors.success}
+                        />
                       ) : (
-                        <Text style={styles.pendingIcon}>○</Text>
-                      )}
-                    </View>
-
-                    {!completed && (
-                      <View style={styles.setActions}>
                         <Pressable
-                          style={styles.draftButton}
-                          disabled={isSaving}
-                          onPress={() =>
-                            handleSaveDraft(set)
-                          }
-                        >
-                          <Text style={styles.draftButtonText}>
-                            Сохранить
-                          </Text>
-                        </Pressable>
-
-                        <Pressable
-                          style={styles.completeButton}
-                          disabled={isSaving}
                           onPress={() =>
                             handleCompleteSet(exercise, set)
                           }
+                          disabled={isSaving}
+                          hitSlop={8}
+                          style={[
+                            styles.checkButton,
+                            { backgroundColor: theme.colors.accent },
+                          ]}
                         >
                           {isSaving ? (
-                            <ActivityIndicator
-                              size="small"
-                              color="#FFFFFF"
+                            <Ionicons
+                              name="ellipsis-horizontal"
+                              size={16}
+                              color={theme.colors.onAccent}
                             />
                           ) : (
-                            <Text style={styles.completeButtonText}>
-                              Выполнено
-                            </Text>
+                            <Ionicons
+                              name="checkmark"
+                              size={18}
+                              color={theme.colors.onAccent}
+                            />
                           )}
                         </Pressable>
-                      </View>
-                    )}
+                      )}
+                    </View>
+
+                    {!completed && set.set_number > 1 ? (
+                      <Pressable
+                        onPress={() => copyPreviousSet(exercise, set)}
+                        hitSlop={6}
+                        style={styles.copyButton}
+                      >
+                        <Ionicons
+                          name="copy-outline"
+                          size={13}
+                          color={theme.colors.textMuted}
+                        />
+                      </Pressable>
+                    ) : null}
                   </View>
                 )
               })}
 
-              <Text style={styles.restHint}>
-                Отдых между подходами: {exercise.rest_seconds} сек.
-              </Text>
-            </View>
+              <View style={styles.exerciseFooter}>
+                <AppText variant="caption" tone="muted">
+                  Отдых {exercise.rest_seconds} сек
+                </AppText>
+
+                <Pressable
+                  onPress={() =>
+                    handleSaveDraft(
+                      exercise.sets.find(
+                        (set) => !isSetCompleted(set),
+                      ) ?? exercise.sets[0],
+                    )
+                  }
+                  hitSlop={6}
+                >
+                  <AppText variant="caption" tone="secondary">
+                    Сохранить черновик
+                  </AppText>
+                </Pressable>
+              </View>
+            </Card>
           )
         })}
+      </View>
 
-        {/* Завершить тренировку */}
-        <Pressable
-          style={[
-            styles.finishButton,
-            isFinishing && styles.disabledButton,
-          ]}
-          onPress={handleFinish}
-          disabled={isFinishing}
-        >
-          {isFinishing ? (
-            <ActivityIndicator color="#FFFFFF" />
-          ) : (
-            <Text style={styles.finishButtonText}>
-              ЗАВЕРШИТЬ ТРЕНИРОВКУ
-            </Text>
-          )}
-        </Pressable>
+      <Button
+        label="Завершить тренировку"
+        icon="flag-outline"
+        size="lg"
+        fullWidth
+        loading={isFinishing}
+        onPress={handleFinish}
+      />
 
-        <Text style={styles.footerText}>
-          Все выполненные подходы сохраняются в Coach.
-        </Text>
-      </ScrollView>
-    </SafeAreaView>
+      <AppText
+        variant="caption"
+        tone="muted"
+        align="center"
+        style={styles.footerText}
+      >
+        Все выполненные подходы сохраняются в Coach.
+      </AppText>
+    </Screen>
   )
 }
 
-const styles = StyleSheet.create({
-  container: {
+const useStyles = makeStyles((theme) => ({
+  flex: {
     flex: 1,
-    backgroundColor: COLORS.background,
   },
-
-  content: {
-    padding: 20,
-    paddingBottom: 45,
-  },
-
-  centered: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-    justifyContent: 'center',
+  header: {
+    flexDirection: 'row',
     alignItems: 'center',
-    padding: 25,
+    gap: theme.spacing.sm,
+    marginBottom: theme.spacing.sm,
   },
-
-  tag: {
-    color: COLORS.purple,
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1.5,
-    marginTop: 12,
+  autosave: {
+    marginBottom: theme.spacing.md,
   },
-
-  title: {
-    color: COLORS.text,
-    fontSize: 30,
-    fontWeight: '900',
-    marginTop: 10,
-  },
-
-  subtitle: {
-    color: COLORS.secondary,
-    fontSize: 12,
-    marginTop: 7,
-  },
-
   timerCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 20,
-    marginTop: 25,
+    gap: theme.spacing.md,
+    marginBottom: theme.spacing.lg,
+    backgroundColor: theme.colors.surface,
   },
-
-  timerLabel: {
-    color: COLORS.secondary,
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 1.5,
+  timerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
-
   timerValue: {
-    color: COLORS.text,
-    fontSize: 39,
-    fontWeight: '900',
+    fontSize: 42,
+    fontWeight: '800',
+    letterSpacing: -1,
+    color: theme.colors.text,
     fontVariant: ['tabular-nums'],
-    marginTop: 9,
   },
-
+  timerIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.colors.accentSoft,
+  },
   progressHeader: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 20,
-    marginBottom: 9,
-  },
-
-  progressLabel: {
-    color: COLORS.secondary,
-    fontSize: 11,
-  },
-
-  progressValue: {
-    color: COLORS.purple,
-    fontSize: 11,
-    fontWeight: '900',
-  },
-
-  progressTrack: {
-    height: 7,
-    backgroundColor: '#302B39',
-    borderRadius: 5,
-    overflow: 'hidden',
-  },
-
-  progressFill: {
-    height: '100%',
-    backgroundColor: COLORS.purple,
-    borderRadius: 5,
-  },
-
-  restCard: {
-    backgroundColor: '#211B30',
-    borderWidth: 1,
-    borderColor: '#45345F',
-    borderRadius: 17,
-    padding: 17,
-    marginTop: 15,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    justifyContent: 'space-between',
   },
-
+  restCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: theme.spacing.lg,
+  },
   restInfo: {
-    gap: 5,
+    gap: 2,
   },
-
-  restLabel: {
-    color: '#B9A5E8',
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 1.3,
-  },
-
   restValue: {
-    color: '#FFFFFF',
-    fontSize: 28,
-    fontWeight: '900',
+    fontSize: 30,
+    fontWeight: '800',
+    color: theme.colors.accent,
     fontVariant: ['tabular-nums'],
   },
-
-  skipRestButton: {
-    backgroundColor: '#3A2D51',
-    paddingHorizontal: 13,
-    paddingVertical: 11,
-    borderRadius: 11,
+  errorCard: {
+    marginBottom: theme.spacing.md,
+    borderColor: theme.colors.danger,
   },
-
-  skipRestText: {
-    color: '#D5C4FF',
-    fontSize: 10,
-    fontWeight: '800',
+  errorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
   },
-
-  actionErrorCard: {
-    backgroundColor: '#351D2A',
-    borderRadius: 13,
-    padding: 14,
-    marginTop: 15,
+  section: {
+    gap: theme.spacing.md,
+    marginBottom: theme.spacing.xl,
   },
-
-  actionErrorText: {
-    color: '#FF8DAD',
-    fontSize: 12,
-    lineHeight: 18,
-  },
-
-  sectionTitle: {
-    color: COLORS.text,
-    fontSize: 19,
-    fontWeight: '900',
-    marginTop: 29,
-    marginBottom: 15,
-  },
-
   exerciseCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 19,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 16,
-    marginBottom: 15,
+    gap: theme.spacing.md,
   },
-
   exerciseHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: theme.spacing.md,
   },
-
   exerciseNumber: {
-    width: 43,
-    height: 43,
-    borderRadius: 13,
-    backgroundColor: '#302343',
+    width: 38,
+    height: 38,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
-
-  exerciseNumberText: {
-    color: COLORS.purple,
-    fontSize: 17,
-    fontWeight: '900',
-  },
-
-  exerciseInfo: {
-    flex: 1,
-  },
-
-  exerciseTitle: {
-    color: COLORS.text,
-    fontSize: 14,
-    fontWeight: '900',
-  },
-
-  exerciseSubtitle: {
-    color: COLORS.secondary,
-    fontSize: 10,
-    marginTop: 5,
-  },
-
   setsHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 22,
-    marginBottom: 9,
+    gap: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.xs,
   },
-
-  setColumn: {
-    flex: 1,
-    color: COLORS.secondary,
-    fontSize: 8,
-    fontWeight: '800',
+  setNumberColumn: {
+    width: 22,
     textAlign: 'center',
   },
-
+  inputColumn: {
+    flex: 1,
+    textAlign: 'center',
+  },
+  actionColumn: {
+    width: 32,
+    alignItems: 'center',
+  },
   setRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 9,
-    gap: 5,
+    gap: theme.spacing.sm,
+    paddingVertical: 3,
+    paddingHorizontal: theme.spacing.xs,
   },
-
-  completedSetRow: {
-    opacity: 0.75,
-  },
-
-  setNumber: {
-    flex: 1,
-    alignItems: 'center',
-  },
-
-  setNumberText: {
-    color: COLORS.text,
-    fontSize: 13,
-    fontWeight: '900',
-  },
-
   setInput: {
     flex: 1,
-    height: 42,
-    backgroundColor: '#211F2A',
-    borderRadius: 10,
+    height: 44,
     borderWidth: 1,
-    borderColor: '#36313F',
-    color: COLORS.text,
-    fontSize: 13,
-    fontWeight: '800',
+    borderRadius: theme.radii.sm,
     textAlign: 'center',
-    paddingHorizontal: 3,
+    fontSize: 15,
+    fontWeight: '700',
+    paddingHorizontal: 4,
   },
-
-  completedInput: {
-    borderColor: '#315D47',
-    backgroundColor: '#1A2921',
-  },
-
-  setStatus: {
-    width: 22,
-    alignItems: 'center',
-  },
-
-  completedIcon: {
-    color: COLORS.green,
-    fontSize: 18,
-    fontWeight: '900',
-  },
-
-  pendingIcon: {
-    color: '#777789',
-    fontSize: 19,
-  },
-
-  setActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    marginLeft: 2,
-  },
-
-  draftButton: {
-    backgroundColor: '#302B39',
-    paddingHorizontal: 9,
-    paddingVertical: 9,
-    borderRadius: 9,
-  },
-
-  draftButtonText: {
-    color: '#D4CBDD',
-    fontSize: 9,
-    fontWeight: '800',
-  },
-
-  completeButton: {
-    backgroundColor: '#35264B',
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-    borderRadius: 9,
-    minWidth: 76,
-    alignItems: 'center',
-  },
-
-  completeButtonText: {
-    color: '#D7C2FF',
-    fontSize: 9,
-    fontWeight: '900',
-  },
-
-  restHint: {
-    color: COLORS.secondary,
-    fontSize: 10,
-    marginTop: 9,
-  },
-
-  finishButton: {
-    height: 57,
-    backgroundColor: COLORS.purple,
-    borderRadius: 15,
+  checkButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 12,
   },
-
-  disabledButton: {
-    opacity: 0.6,
+  copyButton: {
+    position: 'absolute',
+    right: -2,
+    top: -12,
+    padding: 4,
   },
-
-  finishButtonText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '900',
-    letterSpacing: 1,
+  exerciseFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: theme.colors.border,
+    paddingTop: theme.spacing.sm,
   },
-
-  loadingText: {
-    color: COLORS.secondary,
-    fontSize: 13,
-    marginTop: 17,
-  },
-
-  errorTitle: {
-    color: COLORS.text,
-    fontSize: 19,
-    fontWeight: '900',
-    textAlign: 'center',
-  },
-
-  errorText: {
-    color: COLORS.secondary,
-    fontSize: 12,
-    lineHeight: 19,
-    marginTop: 10,
-    textAlign: 'center',
-  },
-
-  backButton: {
-    backgroundColor: '#302343',
-    borderRadius: 12,
-    paddingHorizontal: 20,
-    paddingVertical: 13,
-    marginTop: 24,
-  },
-
-  backButtonText: {
-    color: '#D7C2FF',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-
   footerText: {
-    color: COLORS.secondary,
-    fontSize: 10,
-    textAlign: 'center',
-    marginTop: 20,
+    marginTop: theme.spacing.md,
   },
-})
+}))

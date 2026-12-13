@@ -1,43 +1,69 @@
+// Профиль Coach: данные, аватар, тема, безопасность и управление аккаунтом.
 
-import { useEffect, useState } from 'react'
-
+import { Ionicons } from '@expo/vector-icons'
 import {
-  ActivityIndicator,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
+import { Image } from 'expo-image'
+import * as ImagePicker from 'expo-image-picker'
+import { useEffect, useState } from 'react'
+import {
   Alert,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
-  ScrollView,
+  RefreshControl,
   StyleSheet,
-  Text,
-  TextInput,
+  Switch,
   View,
 } from 'react-native'
 
-import { SafeAreaView } from 'react-native-safe-area-context'
-
-import { useAuth } from '@/contexts/auth-context'
-
 import {
+  AppText,
+  Badge,
+  Button,
+  Card,
+  Divider,
+  ErrorState,
+  IconButton,
+  ListRow,
+  LoadingState,
+  Screen,
+  SectionHeader,
+  SegmentedControl,
+  Sheet,
+  TextField,
+} from '@/components/ui'
+import { resolveMediaUrl } from '@/config/api'
+import { useAuth } from '@/contexts/auth-context'
+import { addDays, todayApiDate } from '@/lib/dates'
+import { getInitial } from '@/lib/format'
+import { queryKeys } from '@/lib/query-keys'
+import {
+  changePassword,
+  deleteAccount,
+} from '@/services/auth'
+import { getCalendarEvents } from '@/services/calendar'
+import {
+  getNotificationsEnabled,
+  requestNotificationPermission,
+  setNotificationsEnabled,
+  syncWorkoutReminders,
+} from '@/services/notifications'
+import {
+  deleteAvatar,
   getProfile,
   saveProfile,
+  uploadAvatar,
+  type AvatarAsset,
   type CoachProfile,
   type ProfileGoal,
   type ProfileSex,
 } from '@/services/profile'
+import { makeStyles, useTheme, useThemeSettings } from '@/theme'
+import type { ThemeMode } from '@/theme'
 
-const COLORS = {
-  background: '#0B0A10',
-  card: '#15131D',
-  purple: '#A78BFA',
-  text: '#F5F3FA',
-  secondary: '#9691A5',
-  border: '#292433',
-}
-
-// Названия целей.
-const GOALS: { value: ProfileGoal; label: string }[] = [
+const GOALS: Array<{ value: ProfileGoal; label: string }> = [
   { value: 'muscle_gain', label: 'Набор массы' },
   { value: 'weight_loss', label: 'Снижение веса' },
   { value: 'maintenance', label: 'Поддержание формы' },
@@ -45,15 +71,7 @@ const GOALS: { value: ProfileGoal; label: string }[] = [
   { value: 'custom', label: 'Своя цель' },
 ]
 
-// Перевод пола.
-function getSexLabel(sex: ProfileSex) {
-  if (sex === 'male') return 'Мужской'
-  if (sex === 'female') return 'Женский'
-  return 'Не указан'
-}
-
-// Перевод фитнес-цели.
-function getGoalLabel(profile: CoachProfile) {
+function getGoalLabel(profile: CoachProfile): string {
   switch (profile.goal) {
     case 'muscle_gain':
       return 'Набор мышечной массы'
@@ -70,144 +88,107 @@ function getGoalLabel(profile: CoachProfile) {
   }
 }
 
-// Карточка параметра.
-function ProfileParameter({
-  title,
-  value,
-  unit,
-}: {
-  title: string
-  value: string
-  unit?: string
-}) {
-  return (
-    <View style={styles.parameter}>
-      <Text style={styles.parameterTitle}>{title}</Text>
-      <Text style={styles.parameterValue}>
-        {value}
-        {unit && value !== 'Не указано' ? ` ${unit}` : ''}
-      </Text>
-    </View>
-  )
+function getSexLabel(sex: ProfileSex): string {
+  if (sex === 'male') {
+    return 'Мужской'
+  }
+
+  if (sex === 'female') {
+    return 'Женский'
+  }
+
+  return 'Не указан'
 }
 
-// Кнопка выбора.
-function ChoiceButton({
-  label,
-  selected,
-  onPress,
-}: {
-  label: string
-  selected: boolean
-  onPress: () => void
-}) {
-  return (
-    <Pressable
-      onPress={onPress}
-      style={[
-        styles.choiceButton,
-        selected && styles.choiceButtonSelected,
-      ]}
-    >
-      <Text
-        style={[
-          styles.choiceText,
-          selected && styles.choiceTextSelected,
-        ]}
-      >
-        {label}
-      </Text>
-    </Pressable>
-  )
+function parseNumber(value: string): number | null {
+  if (!value.trim()) {
+    return null
+  }
+
+  const parsed = Number(value.trim().replace(',', '.'))
+
+  if (!Number.isFinite(parsed)) {
+    throw new Error('Проверь числовые значения.')
+  }
+
+  return parsed
 }
 
 export default function ProfileScreen() {
+  const theme = useTheme()
+  const styles = useStyles()
+  const queryClient = useQueryClient()
   const { user, signOut } = useAuth()
+  const { mode, setMode } = useThemeSettings()
 
-  const [profile, setProfile] = useState<CoachProfile | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
-  const [profileError, setProfileError] = useState('')
+  const today = todayApiDate()
 
-  const [isEditorVisible, setIsEditorVisible] = useState(false)
-  const [isSaving, setIsSaving] = useState(false)
-  const [formError, setFormError] = useState('')
+  const profileQuery = useQuery({
+    queryKey: queryKeys.profile.details,
+    queryFn: getProfile,
+  })
 
-  // Поля редактирования.
+  const remindersQuery = useQuery({
+    queryKey: queryKeys.calendar.range(today, addDays(today, 30)),
+    queryFn: () => getCalendarEvents(today, addDays(today, 30)),
+    staleTime: 60_000,
+  })
+
+  const profile = profileQuery.data
+
+  // Редактор профиля.
+  const [editorVisible, setEditorVisible] = useState(false)
   const [age, setAge] = useState('')
   const [height, setHeight] = useState('')
   const [weight, setWeight] = useState('')
   const [sex, setSex] = useState<ProfileSex>(null)
   const [goal, setGoal] = useState<ProfileGoal>('muscle_gain')
   const [customGoal, setCustomGoal] = useState('')
+  const [formError, setFormError] = useState('')
 
-  const [isSigningOut, setIsSigningOut] = useState(false)
+  // Смена пароля.
+  const [passwordVisible, setPasswordVisible] = useState(false)
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
 
-  // Загружаем данные пользователя.
-  async function loadProfile() {
-    try {
-      setIsLoading(true)
-      setProfileError('')
+  // Удаление аккаунта.
+  const [deleteVisible, setDeleteVisible] = useState(false)
+  const [deletePassword, setDeletePassword] = useState('')
 
-      const data = await getProfile()
-      setProfile(data)
-    } catch (error) {
-      setProfileError(
-        error instanceof Error
-          ? error.message
-          : 'Не удалось загрузить профиль.'
-      )
-    } finally {
-      setIsLoading(false)
-    }
-  }
+  const [notificationsOn, setNotificationsOn] = useState(false)
+  const [signingOut, setSigningOut] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
 
   useEffect(() => {
-    void loadProfile()
+    let mounted = true
+
+    getNotificationsEnabled()
+      .then((enabled) => {
+        if (mounted) {
+          setNotificationsOn(enabled)
+        }
+      })
+      .catch(() => {
+        // Настройка не критична.
+      })
+
+    return () => {
+      mounted = false
+    }
   }, [])
 
-  // Открываем редактор и заполняем его текущими данными.
-  function openEditor() {
-    setAge(profile?.age != null ? String(profile.age) : '')
-    setHeight(profile?.height != null ? String(profile.height) : '')
-    setWeight(profile?.weight != null ? String(profile.weight) : '')
+  const avatarUrl = resolveMediaUrl(profile?.avatar_url)
 
-    setSex(profile?.sex ?? null)
-    setGoal(profile?.goal ?? 'muscle_gain')
-    setCustomGoal(profile?.custom_goal ?? '')
-
-    setFormError('')
-    setIsEditorVisible(true)
-  }
-
-  // Преобразуем введённые числа.
-  function parseNumber(value: string): number | null {
-    if (!value.trim()) return null
-
-    const number = Number(value.trim().replace(',', '.'))
-
-    if (!Number.isFinite(number)) {
-      throw new Error('Проверь введённые числовые значения.')
-    }
-
-    return number
-  }
-
-  // Сохраняем профиль в общей базе Coach.
-  async function handleSaveProfile() {
-    if (isSaving) return
-
-    try {
-      setFormError('')
-
+  const saveProfileMutation = useMutation({
+    mutationFn: async () => {
       const ageNumber = parseNumber(age)
       const heightNumber = parseNumber(height)
       const weightNumber = parseNumber(weight)
 
       if (
         ageNumber !== null &&
-        (!Number.isInteger(ageNumber) ||
-          ageNumber < 14 ||
-          ageNumber > 100)
+        (!Number.isInteger(ageNumber) || ageNumber < 14 || ageNumber > 100)
       ) {
         throw new Error('Возраст должен быть от 14 до 100 лет.')
       }
@@ -216,906 +197,948 @@ export default function ProfileScreen() {
         heightNumber !== null &&
         (heightNumber <= 0 || heightNumber > 250)
       ) {
-        throw new Error('Рост должен быть больше 0 и не более 250 см.')
+        throw new Error('Рост должен быть от 0 до 250 см.')
       }
 
       if (
         weightNumber !== null &&
         (weightNumber <= 0 || weightNumber > 500)
       ) {
-        throw new Error('Вес должен быть больше 0 и не более 500 кг.')
+        throw new Error('Вес должен быть от 0 до 500 кг.')
       }
 
-      if (
-        goal === 'custom' &&
-        !customGoal.trim()
-      ) {
-        throw new Error('Укажи свою фитнес-цель.')
+      if (goal === 'custom' && !customGoal.trim()) {
+        throw new Error('Опиши свою цель.')
       }
 
-      setIsSaving(true)
-
-      const updatedProfile = await saveProfile({
+      return saveProfile({
         age: ageNumber,
         height: heightNumber,
         weight: weightNumber,
         sex,
         goal,
-        custom_goal:
-          goal === 'custom' ? customGoal.trim() : null,
+        custom_goal: goal === 'custom' ? customGoal.trim() : null,
         timezone: profile?.timezone ?? 'Europe/Moscow',
       })
-
-      setProfile(updatedProfile)
-      setIsEditorVisible(false)
-
-      Alert.alert(
-        'Профиль обновлён',
-        'Твои данные успешно сохранены в Coach.'
-      )
-    } catch (error) {
+    },
+    onSuccess: async () => {
+      setEditorVisible(false)
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.profile.details,
+      })
+    },
+    onError: (error) => {
       setFormError(
-        error instanceof Error
-          ? error.message
-          : 'Не удалось сохранить профиль.'
+        error instanceof Error ? error.message : 'Не удалось сохранить.',
       )
-    } finally {
-      setIsSaving(false)
+    },
+  })
+
+  const uploadAvatarMutation = useMutation({
+    mutationFn: (asset: AvatarAsset) => uploadAvatar(asset),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.profile.details,
+      })
+    },
+    onError: (error) => {
+      Alert.alert(
+        'Не удалось загрузить фото',
+        error instanceof Error ? error.message : 'Попробуй другое изображение.',
+      )
+    },
+  })
+
+  const deleteAvatarMutation = useMutation({
+    mutationFn: deleteAvatar,
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.profile.details,
+      })
+    },
+    onError: (error) => {
+      Alert.alert(
+        'Не удалось удалить фото',
+        error instanceof Error ? error.message : 'Попробуй ещё раз.',
+      )
+    },
+  })
+
+  const passwordMutation = useMutation({
+    mutationFn: async () => {
+      if (newPassword.length < 8) {
+        throw new Error('Новый пароль должен содержать минимум 8 символов.')
+      }
+
+      if (newPassword !== confirmPassword) {
+        throw new Error('Пароли не совпадают.')
+      }
+
+      await changePassword({
+        currentPassword,
+        newPassword,
+        confirmPassword,
+      })
+    },
+    onSuccess: () => {
+      setPasswordVisible(false)
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
+      Alert.alert('Готово', 'Пароль обновлён.')
+    },
+    onError: (error) => {
+      Alert.alert(
+        'Не удалось сменить пароль',
+        error instanceof Error ? error.message : 'Попробуй ещё раз.',
+      )
+    },
+  })
+
+  const deleteAccountMutation = useMutation({
+    mutationFn: () => deleteAccount(deletePassword),
+    onSuccess: async () => {
+      setDeleteVisible(false)
+      await signOut()
+    },
+    onError: (error) => {
+      Alert.alert(
+        'Не удалось удалить аккаунт',
+        error instanceof Error ? error.message : 'Проверь пароль.',
+      )
+    },
+  })
+
+  function openEditor() {
+    setAge(profile?.age != null ? String(profile.age) : '')
+    setHeight(profile?.height != null ? String(profile.height) : '')
+    setWeight(profile?.weight != null ? String(profile.weight) : '')
+    setSex(profile?.sex ?? null)
+    setGoal(profile?.goal ?? 'muscle_gain')
+    setCustomGoal(profile?.custom_goal ?? '')
+    setFormError('')
+    setEditorVisible(true)
+  }
+
+  async function pickAvatar() {
+    try {
+      const permission =
+        await ImagePicker.requestMediaLibraryPermissionsAsync()
+
+      if (!permission.granted) {
+        Alert.alert(
+          'Нужен доступ к фото',
+          'Разреши доступ к галерее в настройках устройства.',
+        )
+        return
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.8,
+      })
+
+      if (result.canceled || !result.assets[0]) {
+        return
+      }
+
+      const asset = result.assets[0]
+
+      uploadAvatarMutation.mutate({
+        uri: asset.uri,
+        fileName: asset.fileName ?? 'avatar.jpg',
+        mimeType: asset.mimeType ?? 'image/jpeg',
+        file: asset.file ?? null,
+      })
+    } catch (error) {
+      Alert.alert(
+        'Не удалось выбрать фото',
+        error instanceof Error ? error.message : 'Попробуй ещё раз.',
+      )
     }
   }
 
-  // Выход из аккаунта.
-  function handleSignOut() {
+  function confirmDeleteAvatar() {
+    Alert.alert('Удалить фото профиля?', 'Можно будет загрузить новое.', [
+      { text: 'Отмена', style: 'cancel' },
+      {
+        text: 'Удалить',
+        style: 'destructive',
+        onPress: () => deleteAvatarMutation.mutate(),
+      },
+    ])
+  }
+
+  async function handleToggleNotifications(next: boolean) {
+    if (next) {
+      const allowed = await requestNotificationPermission()
+
+      if (!allowed) {
+        Alert.alert(
+          'Уведомления запрещены',
+          'Разреши уведомления Coach в настройках устройства.',
+        )
+        return
+      }
+    }
+
+    setNotificationsOn(next)
+    await setNotificationsEnabled(next)
+    await syncWorkoutReminders(remindersQuery.data ?? [], next)
+  }
+
+  async function handleSignOut() {
+    Alert.alert('Выйти из аккаунта?', 'Потребуется снова войти в Coach.', [
+      { text: 'Отмена', style: 'cancel' },
+      {
+        text: 'Выйти',
+        style: 'destructive',
+        onPress: async () => {
+          setSigningOut(true)
+          try {
+            await signOut()
+          } finally {
+            setSigningOut(false)
+          }
+        },
+      },
+    ])
+  }
+
+  function confirmDeleteAccount() {
+    if (!deletePassword) {
+      Alert.alert('Введи пароль', 'Пароль нужен для подтверждения удаления.')
+      return
+    }
+
     Alert.alert(
-      'Выйти из аккаунта?',
-      'После выхода потребуется снова войти в Coach.',
+      'Удалить аккаунт навсегда?',
+      'Исчезнут профиль, тренировки, питание и календарь. Это действие нельзя отменить.',
       [
+        { text: 'Отмена', style: 'cancel' },
         {
-          text: 'Отмена',
-          style: 'cancel',
-        },
-        {
-          text: 'Выйти',
+          text: 'Удалить',
           style: 'destructive',
-          onPress: async () => {
-            try {
-              setIsSigningOut(true)
-              await signOut()
-            } catch (error) {
-              Alert.alert(
-                'Ошибка',
-                error instanceof Error
-                  ? error.message
-                  : 'Не удалось выйти из аккаунта.'
-              )
-            } finally {
-              setIsSigningOut(false)
-            }
-          },
+          onPress: () => deleteAccountMutation.mutate(),
         },
-      ]
+      ],
     )
   }
 
-  const avatarLetter =
-    user?.nickname?.trim().charAt(0).toUpperCase() || 'C'
+  async function handleRefresh() {
+    setRefreshing(true)
+
+    try {
+      await queryClient.invalidateQueries()
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
+  const nickname = user?.nickname || 'Пользователь Coach'
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-      >
-        <Text style={styles.tag}>COACH • PERSONAL</Text>
-
-        <Text style={styles.title}>Профиль</Text>
-
-        <Text style={styles.subtitle}>
-          Твои данные и персональные настройки.
-        </Text>
-
-        {/* Аккаунт */}
-        <View style={styles.profileCard}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>
-              {avatarLetter}
-            </Text>
-          </View>
-
-          <View style={styles.profileInfo}>
-            <Text style={styles.profileName}>
-              {user?.nickname || 'Пользователь Coach'}
-            </Text>
-
-            <Text style={styles.profileEmail}>
-              {user?.email || 'Email не указан'}
-            </Text>
-
-            <View style={styles.statusBadge}>
-              <View style={styles.statusDot} />
-              <Text style={styles.statusText}>
-                Аккаунт активен
-              </Text>
-            </View>
-          </View>
+    <Screen
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={handleRefresh}
+          tintColor={theme.colors.accent}
+          colors={[theme.colors.accent]}
+        />
+      }
+    >
+      <View style={styles.header}>
+        <View style={styles.flex}>
+          <AppText variant="overline" tone="accent">
+            COACH • PERSONAL
+          </AppText>
+          <AppText variant="display">Профиль</AppText>
         </View>
 
-        {/* Личные данные */}
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Личные данные</Text>
-
-          {isLoading && (
-            <ActivityIndicator size="small" color={COLORS.purple} />
-          )}
-        </View>
-
-        {!!profileError && (
-          <View style={styles.errorCard}>
-            <Text style={styles.errorText}>{profileError}</Text>
-
-            <Pressable onPress={loadProfile}>
-              <Text style={styles.retryText}>Повторить загрузку</Text>
-            </Pressable>
-          </View>
-        )}
-
-        <View style={styles.parametersCard}>
-          <ProfileParameter
-            title="Возраст"
-            value={
-              profile?.age != null
-                ? String(profile.age)
-                : isLoading ? 'Загрузка...' : 'Не указано'
-            }
-            unit="лет"
-          />
-
-          <ProfileParameter
-            title="Рост"
-            value={
-              profile?.height != null
-                ? String(profile.height)
-                : isLoading ? 'Загрузка...' : 'Не указано'
-            }
-            unit="см"
-          />
-
-          <ProfileParameter
-            title="Вес"
-            value={
-              profile?.weight != null
-                ? String(profile.weight)
-                : isLoading ? 'Загрузка...' : 'Не указано'
-            }
-            unit="кг"
-          />
-
-          <ProfileParameter
-            title="Пол"
-            value={
-              profile
-                ? getSexLabel(profile.sex)
-                : isLoading ? 'Загрузка...' : 'Не указан'
-            }
-          />
-        </View>
-
-        <Pressable
-          style={styles.editButton}
+        <IconButton
+          icon="create-outline"
+          variant="soft"
           onPress={openEditor}
-        >
-          <Text style={styles.editButtonText}>
-            ✎  Редактировать профиль
-          </Text>
-        </Pressable>
+          accessibilityLabel="Редактировать профиль"
+        />
+      </View>
 
-        {/* Цель */}
-        <Text style={styles.sectionTitle}>Моя цель</Text>
-
-        <View style={styles.goalCard}>
-          <View style={styles.goalIcon}>
-            <Text style={styles.goalIconText}>✦</Text>
-          </View>
-
-          <View style={styles.goalInfo}>
-            <Text style={styles.goalTitle}>
-              {profile
-                ? getGoalLabel(profile)
-                : isLoading ? 'Загрузка цели...' : 'Цель не указана'}
-            </Text>
-
-            <Text style={styles.goalDescription}>
-              Твоя основная фитнес-цель в Coach.
-            </Text>
-          </View>
-        </View>
-
-        {/* Настройки */}
-        <Text style={styles.sectionTitle}>Настройки</Text>
-
-        <View style={styles.settingsCard}>
-          <View style={styles.settingRow}>
-            <View style={styles.settingIcon}>
-              <Text style={styles.settingIconText}>⚙</Text>
-            </View>
-
-            <View style={styles.settingInfo}>
-              <Text style={styles.settingTitle}>
-                Настройки приложения
-              </Text>
-              <Text style={styles.settingDescription}>
-                Персонализация и параметры
-              </Text>
-            </View>
-
-            <Text style={styles.settingArrow}>›</Text>
-          </View>
-
-          <View style={styles.settingRow}>
-            <View style={styles.settingIcon}>
-              <Text style={styles.settingIconText}>◈</Text>
-            </View>
-
-            <View style={styles.settingInfo}>
-              <Text style={styles.settingTitle}>
-                Безопасность аккаунта
-              </Text>
-              <Text style={styles.settingDescription}>
-                Пароль и защита данных
-              </Text>
-            </View>
-
-            <Text style={styles.settingArrow}>›</Text>
-          </View>
-
-          <View style={[styles.settingRow, styles.lastRow]}>
-            <View style={styles.settingIcon}>
-              <Text style={styles.settingIconText}>ⓘ</Text>
-            </View>
-
-            <View style={styles.settingInfo}>
-              <Text style={styles.settingTitle}>О приложении</Text>
-              <Text style={styles.settingDescription}>
-                COACH MOBILE · Version 1.0
-              </Text>
-            </View>
-
-            <Text style={styles.settingArrow}>›</Text>
-          </View>
-        </View>
-
-        {/* Выход */}
-        <Pressable
-          style={styles.logoutButton}
-          onPress={handleSignOut}
-          disabled={isSigningOut}
-        >
-          {isSigningOut ? (
-            <ActivityIndicator color="#FF7D91" />
-          ) : (
-            <Text style={styles.logoutText}>
-              ↪  Выйти из аккаунта
-            </Text>
-          )}
-        </Pressable>
-
-        <View style={styles.footer}>
-          <Text style={styles.footerBrand}>COACH</Text>
-          <Text style={styles.footerDescription}>
-            BUILD YOUR BEST SELF
-          </Text>
-        </View>
-      </ScrollView>
-
-      {/* Окно редактирования профиля */}
-      <Modal
-        visible={isEditorVisible}
-        animationType="slide"
-        presentationStyle="pageSheet"
-        onRequestClose={() => setIsEditorVisible(false)}
-      >
-        <KeyboardAvoidingView
-          style={styles.modalContainer}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
-          <ScrollView
-            contentContainerStyle={styles.modalContent}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
+      <Card style={styles.profileCard}>
+        <View style={styles.avatarWrapper}>
+          <View
+            style={[
+              styles.avatar,
+              {
+                backgroundColor: theme.colors.accentSoft,
+                borderColor: theme.colors.border,
+              },
+            ]}
           >
-            <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.modalTag}>COACH • SETTINGS</Text>
-                <Text style={styles.modalTitle}>
-                  Редактирование
-                </Text>
-              </View>
+            {avatarUrl ? (
+              <Image
+                source={{ uri: avatarUrl }}
+                style={styles.avatarImage}
+                contentFit="cover"
+                transition={200}
+              />
+            ) : (
+              <AppText variant="display" tone="accent">
+                {getInitial(nickname)}
+              </AppText>
+            )}
+          </View>
 
-              <Pressable
-                style={styles.closeButton}
-                onPress={() => setIsEditorVisible(false)}
-              >
-                <Text style={styles.closeButtonText}>×</Text>
-              </Pressable>
+          <Pressable
+            onPress={pickAvatar}
+            disabled={uploadAvatarMutation.isPending}
+            style={[
+              styles.avatarEdit,
+              {
+                backgroundColor: theme.colors.accent,
+                borderColor: theme.colors.background,
+              },
+            ]}
+          >
+            {uploadAvatarMutation.isPending ? (
+              <Ionicons
+                name="hourglass-outline"
+                size={14}
+                color={theme.colors.onAccent}
+              />
+            ) : (
+              <Ionicons
+                name="camera"
+                size={14}
+                color={theme.colors.onAccent}
+              />
+            )}
+          </Pressable>
+        </View>
+
+        <View style={styles.profileInfo}>
+          <AppText variant="title" numberOfLines={1}>
+            {nickname}
+          </AppText>
+
+          <AppText variant="caption" tone="muted" numberOfLines={1}>
+            {user?.email || 'Email не указан'}
+          </AppText>
+
+          <Badge label="Аккаунт активен" tone="success" />
+        </View>
+
+        <View style={styles.avatarActions}>
+          <Button
+            label="Сменить фото"
+            variant="soft"
+            size="sm"
+            icon="image-outline"
+            loading={uploadAvatarMutation.isPending}
+            onPress={pickAvatar}
+          />
+
+          {profile?.avatar_url ? (
+            <Button
+              label="Удалить фото"
+              variant="ghost"
+              size="sm"
+              icon="trash-outline"
+              loading={deleteAvatarMutation.isPending}
+              onPress={confirmDeleteAvatar}
+            />
+          ) : null}
+        </View>
+      </Card>
+
+      {profileQuery.isPending ? (
+        <Card>
+          <LoadingState compact title="Загружаем профиль…" />
+        </Card>
+      ) : profileQuery.isError ? (
+        <Card>
+          <ErrorState
+            compact
+            title="Профиль недоступен"
+            description={profileQuery.error?.message}
+            onRetry={() => profileQuery.refetch()}
+          />
+        </Card>
+      ) : profile ? (
+        <>
+          <View style={styles.section}>
+            <SectionHeader
+              title="Личные данные"
+              actionLabel="Изменить"
+              onActionPress={openEditor}
+            />
+
+            <Card padding="sm">
+              {[
+                {
+                  label: 'Возраст',
+                  value:
+                    profile.age != null ? `${profile.age} лет` : 'Не указан',
+                },
+                {
+                  label: 'Рост',
+                  value:
+                    profile.height != null
+                      ? `${profile.height} см`
+                      : 'Не указан',
+                },
+                {
+                  label: 'Вес',
+                  value:
+                    profile.weight != null
+                      ? `${profile.weight} кг`
+                      : 'Не указан',
+                },
+                {
+                  label: 'Пол',
+                  value: getSexLabel(profile.sex),
+                },
+                {
+                  label: 'Часовой пояс',
+                  value: profile.timezone || 'Не указан',
+                },
+              ].map((item, index) => (
+                <View key={item.label}>
+                  {index > 0 ? <Divider /> : null}
+                  <View style={styles.parameterRow}>
+                    <AppText variant="body" tone="secondary">
+                      {item.label}
+                    </AppText>
+                    <AppText variant="bodyStrong">{item.value}</AppText>
+                  </View>
+                </View>
+              ))}
+            </Card>
+          </View>
+
+          <View style={styles.section}>
+            <SectionHeader title="Моя цель" />
+
+            <Card variant="accent">
+              <View style={styles.goalRow}>
+                <View
+                  style={[
+                    styles.goalIcon,
+                    { backgroundColor: theme.colors.accentSoft },
+                  ]}
+                >
+                  <Ionicons
+                    name="flag-outline"
+                    size={20}
+                    color={theme.colors.accent}
+                  />
+                </View>
+
+                <View style={styles.flex}>
+                  <AppText variant="bodyStrong">
+                    {getGoalLabel(profile)}
+                  </AppText>
+                  <AppText variant="caption" tone="muted">
+                    Основной фокус тренировок в Coach
+                  </AppText>
+                </View>
+              </View>
+            </Card>
+          </View>
+        </>
+      ) : null}
+
+      <View style={styles.section}>
+        <SectionHeader title="Внешний вид" />
+
+        <Card style={styles.themeCard}>
+          <SegmentedControl<ThemeMode>
+            options={[
+              { value: 'system', label: 'Система' },
+              { value: 'light', label: 'Светлая' },
+              { value: 'dark', label: 'Тёмная' },
+            ]}
+            value={mode}
+            onChange={setMode}
+          />
+
+          <AppText variant="caption" tone="muted">
+            Тема применяется сразу на всех экранах и сохраняется между
+            запусками.
+          </AppText>
+        </Card>
+      </View>
+
+      <View style={styles.section}>
+        <SectionHeader title="Настройки" />
+
+        <Card padding="sm">
+          <View style={styles.switchRow}>
+            <View
+              style={[
+                styles.settingIcon,
+                { backgroundColor: theme.colors.accentSoft },
+              ]}
+            >
+              <Ionicons
+                name="notifications-outline"
+                size={18}
+                color={theme.colors.accent}
+              />
             </View>
 
-            {/* Возраст */}
-            <Text style={styles.inputLabel}>ВОЗРАСТ</Text>
-            <TextInput
-              style={styles.input}
+            <View style={styles.flex}>
+              <AppText variant="bodyStrong">Напоминания о тренировках</AppText>
+              <AppText variant="caption" tone="muted">
+                Локальное уведомление в 09:00 в день занятия
+              </AppText>
+            </View>
+
+            <Switch
+              value={notificationsOn}
+              onValueChange={handleToggleNotifications}
+              trackColor={{
+                true: theme.colors.accent,
+                false: theme.colors.borderStrong,
+              }}
+              thumbColor={theme.colors.surface}
+            />
+          </View>
+
+          <Divider />
+
+          <ListRow
+            icon="lock-closed-outline"
+            title="Сменить пароль"
+            subtitle="Регулярно обновляй пароль"
+            onPress={() => setPasswordVisible(true)}
+          />
+
+          <Divider />
+
+          <ListRow
+            icon="information-circle-outline"
+            title="О приложении"
+            subtitle="COACH MOBILE · версия 1.0"
+            onPress={() =>
+              Alert.alert(
+                'COACH',
+                'Train smarter. Become better.\n\nВерсия 1.0',
+              )
+            }
+          />
+        </Card>
+      </View>
+
+      <View style={styles.section}>
+        <SectionHeader title="Аккаунт" />
+
+        <Card padding="sm">
+          <ListRow
+            icon="log-out-outline"
+            title={signingOut ? 'Выходим…' : 'Выйти из аккаунта'}
+            subtitle="Потребуется снова войти"
+            onPress={handleSignOut}
+            showChevron={false}
+          />
+
+          <Divider />
+
+          <ListRow
+            icon="trash-outline"
+            title="Удалить аккаунт"
+            subtitle="Все данные будут удалены безвозвратно"
+            tone="danger"
+            onPress={() => {
+              setDeletePassword('')
+              setDeleteVisible(true)
+            }}
+          />
+        </Card>
+      </View>
+
+      <View style={styles.footer}>
+        <AppText variant="overline" tone="accent">
+          COACH
+        </AppText>
+        <AppText variant="caption" tone="muted">
+          BUILD YOUR BEST SELF
+        </AppText>
+      </View>
+
+      {/* Редактор профиля */}
+      <Sheet
+        visible={editorVisible}
+        onClose={() => setEditorVisible(false)}
+        title="Личные данные"
+        subtitle="Эти параметры помогают точнее считать нагрузку"
+        footer={
+          <Button
+            label="Сохранить"
+            fullWidth
+            loading={saveProfileMutation.isPending}
+            onPress={() => {
+              setFormError('')
+              saveProfileMutation.mutate()
+            }}
+          />
+        }
+      >
+        <View style={styles.formGrid}>
+          <View style={styles.flex}>
+            <TextField
+              label="Возраст"
               value={age}
               onChangeText={setAge}
-              placeholder="Например, 24"
-              placeholderTextColor="#777789"
               keyboardType="number-pad"
+              placeholder="24"
               maxLength={3}
             />
+          </View>
 
-            {/* Рост */}
-            <Text style={styles.inputLabel}>РОСТ (СМ)</Text>
-            <TextInput
-              style={styles.input}
+          <View style={styles.flex}>
+            <TextField
+              label="Рост, см"
               value={height}
               onChangeText={setHeight}
-              placeholder="Например, 178"
-              placeholderTextColor="#777789"
               keyboardType="decimal-pad"
+              placeholder="178"
               maxLength={6}
             />
+          </View>
 
-            {/* Вес */}
-            <Text style={styles.inputLabel}>ВЕС (КГ)</Text>
-            <TextInput
-              style={styles.input}
+          <View style={styles.flex}>
+            <TextField
+              label="Вес, кг"
               value={weight}
               onChangeText={setWeight}
-              placeholder="Например, 72"
-              placeholderTextColor="#777789"
               keyboardType="decimal-pad"
+              placeholder="72"
               maxLength={6}
             />
+          </View>
+        </View>
 
-            {/* Пол */}
-            <Text style={styles.inputLabel}>ПОЛ</Text>
-            <View style={styles.choices}>
-              <ChoiceButton
-                label="Мужской"
-                selected={sex === 'male'}
-                onPress={() => setSex('male')}
-              />
+        <View style={styles.fieldBlock}>
+          <AppText variant="overline" tone="secondary">
+            ПОЛ
+          </AppText>
 
-              <ChoiceButton
-                label="Женский"
-                selected={sex === 'female'}
-                onPress={() => setSex('female')}
-              />
+          <View style={styles.choices}>
+            {[
+              { value: 'male' as const, label: 'Мужской' },
+              { value: 'female' as const, label: 'Женский' },
+              { value: null, label: 'Не указан' },
+            ].map((option) => {
+              const selected = sex === option.value
 
-              <ChoiceButton
-                label="Не указан"
-                selected={sex === null}
-                onPress={() => setSex(null)}
-              />
-            </View>
+              return (
+                <Pressable
+                  key={option.label}
+                  onPress={() => setSex(option.value)}
+                  style={[
+                    styles.choice,
+                    {
+                      backgroundColor: selected
+                        ? theme.colors.accentSoft
+                        : theme.colors.input,
+                      borderColor: selected
+                        ? theme.colors.accent
+                        : theme.colors.border,
+                      borderRadius: theme.radii.pill,
+                    },
+                  ]}
+                >
+                  <AppText
+                    variant="label"
+                    tone={selected ? 'accent' : 'secondary'}
+                  >
+                    {option.label}
+                  </AppText>
+                </Pressable>
+              )
+            })}
+          </View>
+        </View>
 
-            {/* Цель */}
-            <Text style={styles.inputLabel}>ФИТНЕС-ЦЕЛЬ</Text>
-            <View style={styles.choices}>
-              {GOALS.map((item) => (
-                <ChoiceButton
-                  key={item.value}
-                  label={item.label}
-                  selected={goal === item.value}
-                  onPress={() => setGoal(item.value)}
-                />
-              ))}
-            </View>
+        <View style={styles.fieldBlock}>
+          <AppText variant="overline" tone="secondary">
+            ФИТНЕС-ЦЕЛЬ
+          </AppText>
 
-            {goal === 'custom' && (
-              <>
-                <Text style={styles.inputLabel}>МОЯ ЦЕЛЬ</Text>
-                <TextInput
-                  style={[styles.input, styles.customGoalInput]}
-                  value={customGoal}
-                  onChangeText={setCustomGoal}
-                  placeholder="Напиши свою цель"
-                  placeholderTextColor="#777789"
-                  multiline
-                  maxLength={300}
-                />
-              </>
-            )}
+          <View style={styles.choices}>
+            {GOALS.map((option) => {
+              const selected = goal === option.value
 
-            {!!formError && (
-              <View style={styles.formError}>
-                <Text style={styles.errorText}>
-                  {formError}
-                </Text>
-              </View>
-            )}
+              return (
+                <Pressable
+                  key={option.value}
+                  onPress={() => setGoal(option.value)}
+                  style={[
+                    styles.choice,
+                    {
+                      backgroundColor: selected
+                        ? theme.colors.accentSoft
+                        : theme.colors.input,
+                      borderColor: selected
+                        ? theme.colors.accent
+                        : theme.colors.border,
+                      borderRadius: theme.radii.pill,
+                    },
+                  ]}
+                >
+                  <AppText
+                    variant="label"
+                    tone={selected ? 'accent' : 'secondary'}
+                  >
+                    {option.label}
+                  </AppText>
+                </Pressable>
+              )
+            })}
+          </View>
+        </View>
 
-            <Pressable
-              style={[
-                styles.saveButton,
-                isSaving && styles.disabledButton,
-              ]}
-              onPress={handleSaveProfile}
-              disabled={isSaving}
-            >
-              {isSaving ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={styles.saveButtonText}>
-                  СОХРАНИТЬ ИЗМЕНЕНИЯ
-                </Text>
-              )}
-            </Pressable>
+        {goal === 'custom' ? (
+          <TextField
+            label="Своя цель"
+            value={customGoal}
+            onChangeText={setCustomGoal}
+            placeholder="Например: подтянуться 15 раз"
+            multiline
+            maxLength={200}
+          />
+        ) : null}
 
-            <Pressable
-              style={styles.cancelButton}
-              onPress={() => setIsEditorVisible(false)}
-              disabled={isSaving}
-            >
-              <Text style={styles.cancelButtonText}>Отмена</Text>
-            </Pressable>
-          </ScrollView>
-        </KeyboardAvoidingView>
-      </Modal>
-    </SafeAreaView>
+        {formError ? (
+          <View
+            style={[
+              styles.formError,
+              { backgroundColor: theme.colors.dangerSoft },
+            ]}
+          >
+            <AppText variant="caption" tone="danger">
+              {formError}
+            </AppText>
+          </View>
+        ) : null}
+      </Sheet>
+
+      {/* Смена пароля */}
+      <Sheet
+        visible={passwordVisible}
+        onClose={() => setPasswordVisible(false)}
+        title="Смена пароля"
+        subtitle="Минимум 8 символов"
+        footer={
+          <Button
+            label="Обновить пароль"
+            fullWidth
+            loading={passwordMutation.isPending}
+            onPress={() => passwordMutation.mutate()}
+          />
+        }
+      >
+        <TextField
+          label="Текущий пароль"
+          value={currentPassword}
+          onChangeText={setCurrentPassword}
+          placeholder="Текущий пароль"
+          secureTextEntry
+          autoCapitalize="none"
+        />
+        <TextField
+          label="Новый пароль"
+          value={newPassword}
+          onChangeText={setNewPassword}
+          placeholder="Минимум 8 символов"
+          secureTextEntry
+          autoCapitalize="none"
+          autoComplete="new-password"
+        />
+        <TextField
+          label="Повтори новый пароль"
+          value={confirmPassword}
+          onChangeText={setConfirmPassword}
+          placeholder="Ещё раз"
+          secureTextEntry
+          autoCapitalize="none"
+          autoComplete="new-password"
+        />
+      </Sheet>
+
+      {/* Удаление аккаунта */}
+      <Sheet
+        visible={deleteVisible}
+        onClose={() => setDeleteVisible(false)}
+        title="Удаление аккаунта"
+        subtitle="Действие необратимо"
+        footer={
+          <Button
+            label="Удалить аккаунт навсегда"
+            variant="danger"
+            fullWidth
+            loading={deleteAccountMutation.isPending}
+            onPress={confirmDeleteAccount}
+          />
+        }
+      >
+        <View
+          style={[
+            styles.warningBox,
+            { backgroundColor: theme.colors.dangerSoft },
+          ]}
+        >
+          <Ionicons
+            name="warning-outline"
+            size={20}
+            color={theme.colors.danger}
+          />
+          <AppText variant="caption" tone="danger" style={styles.flex}>
+            Будут удалены профиль, программы, история тренировок, питание и
+            календарь. Восстановить данные не получится.
+          </AppText>
+        </View>
+
+        <TextField
+          label="Пароль"
+          value={deletePassword}
+          onChangeText={setDeletePassword}
+          placeholder="Подтверди паролем"
+          secureTextEntry
+          autoCapitalize="none"
+        />
+      </Sheet>
+    </Screen>
   )
 }
 
-const styles = StyleSheet.create({
-  container: {
+const useStyles = makeStyles((theme) => ({
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.md,
+    marginBottom: theme.spacing.xl,
+  },
+  flex: {
     flex: 1,
-    backgroundColor: COLORS.background,
   },
-
-  content: {
-    padding: 20,
-    paddingBottom: 35,
-  },
-
-  tag: {
-    color: COLORS.purple,
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1.5,
-    marginTop: 12,
-  },
-
-  title: {
-    color: COLORS.text,
-    fontSize: 32,
-    fontWeight: '900',
-    marginTop: 10,
-  },
-
-  subtitle: {
-    color: COLORS.secondary,
-    fontSize: 13,
-    lineHeight: 20,
-    marginTop: 8,
-  },
-
   profileCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 19,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 19,
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 27,
-    gap: 15,
+    gap: theme.spacing.lg,
+    marginBottom: theme.spacing.xl,
   },
-
+  avatarWrapper: {
+    alignSelf: 'center',
+  },
   avatar: {
-    width: 65,
-    height: 65,
-    borderRadius: 21,
-    backgroundColor: '#302343',
+    width: 92,
+    height: 92,
+    borderRadius: 30,
     borderWidth: 1,
-    borderColor: '#51406F',
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   },
-
-  avatarText: {
-    color: COLORS.purple,
-    fontSize: 34,
-    fontWeight: '900',
+  avatarImage: {
+    width: '100%',
+    height: '100%',
   },
-
-  profileInfo: {
-    flex: 1,
-  },
-
-  profileName: {
-    color: COLORS.text,
-    fontSize: 17,
-    fontWeight: '800',
-  },
-
-  profileEmail: {
-    color: COLORS.secondary,
-    fontSize: 11,
-    marginTop: 5,
-  },
-
-  statusBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 10,
-  },
-
-  statusDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: COLORS.purple,
-  },
-
-  statusText: {
-    color: COLORS.purple,
-    fontSize: 9,
-    fontWeight: '700',
-  },
-
-  sectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 29,
-    marginBottom: 13,
-  },
-
-  sectionTitle: {
-    color: COLORS.text,
-    fontSize: 18,
-    fontWeight: '800',
-    marginTop: 29,
-    marginBottom: 13,
-  },
-
-  parametersCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 17,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: 17,
-  },
-
-  parameter: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 17,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-  },
-
-  parameterTitle: {
-    color: COLORS.secondary,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-
-  parameterValue: {
-    color: COLORS.text,
-    fontSize: 13,
-    fontWeight: '800',
-  },
-
-  editButton: {
-    height: 48,
-    backgroundColor: '#211B30',
-    borderWidth: 1,
-    borderColor: '#45345F',
-    borderRadius: 13,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 13,
-  },
-
-  editButtonText: {
-    color: '#C4A8FF',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-
-  errorCard: {
-    backgroundColor: '#351D2A',
-    borderRadius: 14,
-    padding: 15,
-    marginBottom: 14,
-  },
-
-  errorText: {
-    color: '#FF8DAD',
-    fontSize: 12,
-    lineHeight: 19,
-  },
-
-  retryText: {
-    color: '#D5B8FF',
-    fontSize: 12,
-    fontWeight: '800',
-    marginTop: 10,
-  },
-
-  goalCard: {
-    backgroundColor: '#191425',
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: '#35264B',
-    padding: 17,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 13,
-  },
-
-  goalIcon: {
-    width: 43,
-    height: 43,
-    borderRadius: 13,
-    backgroundColor: '#302343',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-
-  goalIconText: {
-    color: COLORS.purple,
-    fontSize: 22,
-  },
-
-  goalInfo: {
-    flex: 1,
-  },
-
-  goalTitle: {
-    color: COLORS.text,
-    fontSize: 13,
-    fontWeight: '800',
-  },
-
-  goalDescription: {
-    color: COLORS.secondary,
-    fontSize: 10,
-    lineHeight: 17,
-    marginTop: 5,
-  },
-
-  settingsCard: {
-    backgroundColor: COLORS.card,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 17,
-    paddingHorizontal: 15,
-  },
-
-  settingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 17,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-    gap: 12,
-  },
-
-  lastRow: {
-    borderBottomWidth: 0,
-  },
-
-  settingIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 11,
-    backgroundColor: '#292039',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-
-  settingIconText: {
-    color: COLORS.purple,
-    fontSize: 17,
-  },
-
-  settingInfo: {
-    flex: 1,
-  },
-
-  settingTitle: {
-    color: COLORS.text,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-
-  settingDescription: {
-    color: COLORS.secondary,
-    fontSize: 9,
-    marginTop: 5,
-  },
-
-  settingArrow: {
-    color: COLORS.secondary,
-    fontSize: 24,
-  },
-
-  logoutButton: {
-    height: 55,
+  avatarEdit: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 30,
+    height: 30,
     borderRadius: 15,
-    backgroundColor: '#241820',
-    borderWidth: 1,
-    borderColor: '#492B37',
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 25,
+    borderWidth: 3,
   },
-
-  logoutText: {
-    color: '#FF7D91',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-
-  footer: {
+  profileInfo: {
     alignItems: 'center',
-    marginTop: 32,
     gap: 6,
   },
-
-  footerBrand: {
-    color: COLORS.purple,
-    fontSize: 12,
-    fontWeight: '900',
-    letterSpacing: 3,
-  },
-
-  footerDescription: {
-    color: '#514B60',
-    fontSize: 8,
-    letterSpacing: 1.5,
-  },
-
-  // Стили окна редактирования.
-  modalContainer: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-
-  modalContent: {
-    padding: 24,
-    paddingBottom: 45,
-  },
-
-  modalHeader: {
+  avatarActions: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
+    flexWrap: 'wrap',
+    gap: theme.spacing.sm,
+  },
+  section: {
+    gap: theme.spacing.md,
+    marginBottom: theme.spacing.xl,
+  },
+  parameterRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 30,
+    justifyContent: 'space-between',
+    gap: theme.spacing.md,
+    paddingVertical: 13,
+    paddingHorizontal: theme.spacing.sm,
   },
-
-  modalTag: {
-    color: COLORS.purple,
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 1.5,
+  goalRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.md,
   },
-
-  modalTitle: {
-    color: COLORS.text,
-    fontSize: 25,
-    fontWeight: '900',
-    marginTop: 8,
+  goalIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-
-  closeButton: {
+  themeCard: {
+    gap: theme.spacing.md,
+  },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.md,
+    paddingVertical: 10,
+    paddingHorizontal: theme.spacing.sm,
+  },
+  settingIcon: {
     width: 38,
     height: 38,
-    borderRadius: 13,
-    backgroundColor: COLORS.card,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
-
-  closeButtonText: {
-    color: COLORS.text,
-    fontSize: 27,
-    lineHeight: 30,
+  footer: {
+    alignItems: 'center',
+    gap: 4,
+    marginTop: theme.spacing.md,
   },
-
-  inputLabel: {
-    color: COLORS.secondary,
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1.2,
-    marginBottom: 9,
-    marginTop: 18,
+  fieldBlock: {
+    gap: theme.spacing.sm,
   },
-
-  input: {
-    height: 53,
-    backgroundColor: COLORS.card,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 13,
-    paddingHorizontal: 16,
-    color: COLORS.text,
-    fontSize: 15,
-  },
-
   choices: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 9,
+    gap: theme.spacing.sm,
   },
-
-  choiceButton: {
+  choice: {
     paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderRadius: 12,
-    backgroundColor: COLORS.card,
+    paddingVertical: 10,
     borderWidth: 1,
-    borderColor: COLORS.border,
   },
-
-  choiceButtonSelected: {
-    backgroundColor: '#302343',
-    borderColor: COLORS.purple,
+  formGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: theme.spacing.md,
   },
-
-  choiceText: {
-    color: COLORS.secondary,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-
-  choiceTextSelected: {
-    color: '#D7C2FF',
-  },
-
-  customGoalInput: {
-    minHeight: 85,
-    paddingTop: 14,
-    textAlignVertical: 'top',
-  },
-
   formError: {
-    backgroundColor: '#351D2A',
-    borderRadius: 12,
-    padding: 13,
-    marginTop: 20,
+    borderRadius: theme.radii.sm,
+    padding: theme.spacing.md,
   },
-
-  saveButton: {
-    height: 55,
-    borderRadius: 14,
-    backgroundColor: COLORS.purple,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 28,
+  warningBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: theme.spacing.sm,
+    borderRadius: theme.radii.md,
+    padding: theme.spacing.md,
   },
-
-  disabledButton: {
-    opacity: 0.6,
-  },
-
-  saveButtonText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '900',
-    letterSpacing: 1,
-  },
-
-  cancelButton: {
-    alignItems: 'center',
-    padding: 17,
-  },
-
-  cancelButtonText: {
-    color: COLORS.secondary,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-})
+}))

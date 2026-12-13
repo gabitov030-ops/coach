@@ -1,118 +1,98 @@
+// Статистика Coach: показатели, динамика, нагрузка и личные рекорды.
 
-import { useEffect, useState } from 'react'
+import { Ionicons } from '@expo/vector-icons'
+import { useQuery } from '@tanstack/react-query'
+import { useMemo, useState } from 'react'
 import {
-  ActivityIndicator,
   Pressable,
   RefreshControl,
-  SafeAreaView,
   ScrollView,
-  StyleSheet,
-  Text,
   View,
 } from 'react-native'
 
 import {
+  AppText,
+  Badge,
+  Card,
+  Divider,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  ProgressBar,
+  Screen,
+  SectionHeader,
+  SegmentedControl,
+  StatTile,
+} from '@/components/ui'
+import { addDays, todayApiDate } from '@/lib/dates'
+import {
+  formatDecimal,
+  formatNumber,
+  pluralize,
+} from '@/lib/format'
+import { queryKeys } from '@/lib/query-keys'
+import {
   getExerciseProgress,
   getExerciseStatistics,
+  getMuscleGroupRecovery,
   getMuscleGroupStatistics,
   getPersonalRecords,
   getProgressSummary,
   getStatistics,
   getWorkoutFrequency,
   type ExerciseProgressItem,
-  type ExerciseStatisticsItem,
   type MuscleGroupStatisticsItem,
   type PersonalRecord,
   type ProgressSummaryItem,
-  type WorkoutFrequency,
   type WorkoutFrequencyItem,
-  type WorkoutStatistics,
 } from '@/services/statistics'
-
-// ============================================
-// ЦВЕТОВАЯ ПАЛИТРА COACH
-// ============================================
-
-const COLORS = {
-  background: '#0B0A10',
-  card: '#15131D',
-  purple: '#A78BFA',
-  text: '#F5F3FA',
-  secondary: '#9691A5',
-  border: '#292433',
-  green: '#70D6A4',
-  red: '#F08080',
-}
-
-// ============================================
-// ТИПЫ И ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
-// ============================================
+import { makeStyles, useTheme } from '@/theme'
 
 type Period = '7' | '30' | 'all'
 
-function formatApiDate(date: Date): string {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
+const MONTHS_SHORT = [
+  'янв',
+  'фев',
+  'мар',
+  'апр',
+  'май',
+  'июн',
+  'июл',
+  'авг',
+  'сен',
+  'окт',
+  'ноя',
+  'дек',
+]
 
-  return `${year}-${month}-${day}`
+const MUSCLE_LABELS: Record<string, string> = {
+  chest: 'Грудь',
+  back: 'Спина',
+  shoulders: 'Плечи',
+  biceps: 'Бицепс',
+  triceps: 'Трицепс',
+  legs: 'Ноги',
+  other: 'Другое',
 }
 
-function getDateRange(period: Period) {
-  if (period === 'all') {
-    return {
-      dateFrom: undefined,
-      dateTo: undefined,
-    }
+function getPeriodLabel(period: string): string {
+  if (period.includes('-W')) {
+    return `Н${period.split('-W')[1]}`
   }
 
-  const today = new Date()
-  const dateFrom = new Date(today)
+  if (period.length === 7) {
+    const month = Number(period.slice(5, 7))
 
-  dateFrom.setDate(
-    today.getDate() - (period === '7' ? 6 : 29),
-  )
-
-  return {
-    dateFrom: formatApiDate(dateFrom),
-    dateTo: formatApiDate(today),
-  }
-}
-
-function formatNumber(value: number): string {
-  return Math.round(value).toLocaleString('ru-RU')
-}
-
-function formatDecimal(value: number): string {
-  return value.toLocaleString('ru-RU', {
-    maximumFractionDigits: 1,
-  })
-}
-
-function formatRecordDate(value: string): string {
-  if (!value) return ''
-
-  const normalized = value.replace(' ', 'T')
-
-  const date = new Date(
-    /^\d{4}-\d{2}-\d{2}$/.test(value)
-      ? `${value}T00:00:00`
-      : normalized,
-  )
-
-  if (Number.isNaN(date.getTime())) {
-    return value
+    return MONTHS_SHORT[month - 1] ?? period
   }
 
-  return date.toLocaleDateString('ru-RU', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  })
+  return period.slice(5)
 }
 
-function formatShortDate(value: string): string {
-  if (!value) return ''
+function formatDate(value: string): string {
+  if (!value) {
+    return '—'
+  }
 
   const date = new Date(value.replace(' ', 'T'))
 
@@ -121,204 +101,130 @@ function formatShortDate(value: string): string {
   }
 
   return date.toLocaleDateString('ru-RU', {
-    day: '2-digit',
-    month: '2-digit',
+    day: 'numeric',
+    month: 'short',
   })
 }
 
 function formatChange(value: number): string {
-  if (value > 0) return `+${formatDecimal(value)} кг`
-  if (value < 0) return `${formatDecimal(value)} кг`
-  return '0 кг'
+  const prefix = value > 0 ? '+' : ''
+
+  return `${prefix}${formatDecimal(value)} кг`
+}
+
+function getRecoveryStatus(days: number | null): {
+  label: string
+  tone: 'success' | 'warning' | 'neutral' | 'accent'
+} {
+  if (days === null) {
+    return { label: 'Нет данных', tone: 'neutral' }
+  }
+
+  if (days <= 1) {
+    return { label: 'Восстанавливается', tone: 'warning' }
+  }
+
+  if (days <= 3) {
+    return { label: 'Почти готово', tone: 'accent' }
+  }
+
+  return { label: 'Готово к работе', tone: 'success' }
+}
+
+function getRecoveryCaption(days: number | null): string {
+  if (days === null) {
+    return 'Ещё не тренировали'
+  }
+
+  if (days === 0) {
+    return 'Была сегодня'
+  }
+
+  if (days === 1) {
+    return 'Была вчера'
+  }
+
+  return `${days} ${pluralize(days, ['день', 'дня', 'дней'])} назад`
 }
 
 // ============================================
-// КАРТОЧКА ПОКАЗАТЕЛЯ
-// ============================================
-
-function StatCard({
-  title,
-  value,
-  description,
-}: {
-  title: string
-  value: string
-  description: string
-}) {
-  return (
-    <View style={styles.statCard}>
-      <Text style={styles.statTitle}>{title}</Text>
-      <Text style={styles.statValue}>{value}</Text>
-      <Text style={styles.statDescription}>
-        {description}
-      </Text>
-    </View>
-  )
-}
-
-// ============================================
-// ВЫБОР ПЕРИОДА
-// ============================================
-
-function PeriodButton({
-  title,
-  active,
-  onPress,
-}: {
-  title: string
-  active: boolean
-  onPress: () => void
-}) {
-  return (
-    <Pressable
-      onPress={onPress}
-      style={[
-        styles.periodItem,
-        active && styles.periodActive,
-      ]}
-    >
-      <Text
-        style={[
-          styles.periodText,
-          active && styles.periodActiveText,
-        ]}
-      >
-        {title}
-      </Text>
-    </Pressable>
-  )
-}
-
-// ============================================
-// ГРАФИК ЧАСТОТЫ ТРЕНИРОВОК
+// ГРАФИК АКТИВНОСТИ
 // ============================================
 
 function ActivityChart({
   items,
-  title,
+  monthly,
 }: {
   items: WorkoutFrequencyItem[]
-  title: string
+  monthly: boolean
 }) {
-  const visibleItems = items.slice(-8)
+  const theme = useTheme()
+  const styles = useStyles()
 
+  const visibleItems = items.slice(-8)
   const maxValue = Math.max(
     1,
     ...visibleItems.map((item) => item.workouts_count),
   )
 
   return (
-    <View style={styles.chartCard}>
-      <Text style={styles.chartTitle}>{title}</Text>
+    <Card style={styles.chartCard}>
+      <View>
+        <AppText variant="heading">
+          {monthly ? 'По месяцам' : 'По неделям'}
+        </AppText>
+        <AppText variant="caption" tone="muted">
+          Завершённые тренировки
+        </AppText>
+      </View>
 
       {visibleItems.length === 0 ? (
-        <View style={styles.chartEmpty}>
-          <Text style={styles.chartEmptyTitle}>
-            Пока нет данных
-          </Text>
-
-          <Text style={styles.chartEmptyText}>
-            Завершённые тренировки появятся здесь.
-          </Text>
-        </View>
+        <EmptyState
+          compact
+          icon="bar-chart-outline"
+          title="Пока нет данных"
+          description="Завершённые тренировки появятся здесь."
+        />
       ) : (
         <View style={styles.chart}>
           {visibleItems.map((item) => {
-            const barHeight = Math.max(
-              7,
-              (item.workouts_count / maxValue) * 105,
+            const height = Math.max(
+              6,
+              (item.workouts_count / maxValue) * 104,
             )
 
-            const label = item.period.includes('-W')
-              ? `Н${item.period.split('-W')[1]}`
-              : item.period.slice(5)
-
             return (
-              <View
-                key={item.period}
-                style={styles.chartColumn}
-              >
-                <Text style={styles.chartValue}>
+              <View key={item.period} style={styles.chartColumn}>
+                <AppText variant="caption" tone="secondary">
                   {item.workouts_count}
-                </Text>
+                </AppText>
 
                 <View style={styles.chartBarArea}>
                   <View
                     style={[
                       styles.chartBar,
-                      { height: barHeight },
+                      {
+                        height,
+                        backgroundColor: theme.colors.accent,
+                      },
                     ]}
                   />
                 </View>
 
-                <Text style={styles.chartLabel}>
-                  {label}
-                </Text>
+                <AppText variant="caption" tone="muted">
+                  {getPeriodLabel(item.period)}
+                </AppText>
               </View>
             )
           })}
         </View>
       )}
-
-      <Text style={styles.chartHint}>
-        {title === 'По месяцам'
-          ? 'Количество завершённых тренировок за месяц'
-          : 'Количество завершённых тренировок за неделю'}
-      </Text>
-    </View>
+    </Card>
   )
 }
 
 // ============================================
-// ВЫБОР УПРАЖНЕНИЯ
-// ============================================
-
-function ExerciseSelector({
-  exercises,
-  selectedExercise,
-  onSelect,
-}: {
-  exercises: ExerciseStatisticsItem[]
-  selectedExercise: string
-  onSelect: (name: string) => void
-}) {
-  return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      contentContainerStyle={styles.exerciseSelector}
-    >
-      {exercises.map((exercise) => {
-        const active =
-          selectedExercise === exercise.exercise_name
-
-        return (
-          <Pressable
-            key={exercise.exercise_name}
-            onPress={() => onSelect(exercise.exercise_name)}
-            style={[
-              styles.exerciseChip,
-              active && styles.exerciseChipActive,
-            ]}
-          >
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.exerciseChipText,
-                active && styles.exerciseChipTextActive,
-              ]}
-            >
-              {exercise.exercise_name}
-            </Text>
-          </Pressable>
-        )
-      })}
-    </ScrollView>
-  )
-}
-
-// ============================================
-// ГРАФИК ПРОГРЕССА УПРАЖНЕНИЯ
+// ПРОГРЕСС УПРАЖНЕНИЯ
 // ============================================
 
 function ExerciseProgressChart({
@@ -326,8 +232,10 @@ function ExerciseProgressChart({
 }: {
   items: ExerciseProgressItem[]
 }) {
-  const visibleItems = items.slice(-7)
+  const theme = useTheme()
+  const styles = useStyles()
 
+  const visibleItems = items.slice(-7)
   const maxValue = Math.max(
     1,
     ...visibleItems.map((item) => item.max_weight_kg),
@@ -335,153 +243,149 @@ function ExerciseProgressChart({
 
   if (visibleItems.length === 0) {
     return (
-      <View style={styles.chartCard}>
-        <Text style={styles.chartEmptyTitle}>
-          Пока нет истории прогресса
-        </Text>
-
-        <Text style={styles.chartEmptyText}>
-          Выполни и заверши тренировку с этим упражнением.
-        </Text>
-      </View>
+      <Card>
+        <EmptyState
+          compact
+          icon="trending-up-outline"
+          title="Нет истории прогресса"
+          description="Выполни тренировку с этим упражнением."
+        />
+      </Card>
     )
   }
 
   const latest = visibleItems[visibleItems.length - 1]
   const first = visibleItems[0]
-
-  const totalChange =
-    latest.max_weight_kg - first.max_weight_kg
+  const change = latest.max_weight_kg - first.max_weight_kg
 
   return (
-    <View style={styles.chartCard}>
-      <View style={styles.progressChartHeader}>
+    <Card style={styles.chartCard}>
+      <View style={styles.progressHeader}>
         <View>
-          <Text style={styles.chartTitle}>
-            Максимальный рабочий вес
-          </Text>
-          <Text style={styles.chartHint}>
+          <AppText variant="heading">Максимальный вес</AppText>
+          <AppText variant="caption" tone="muted">
             По завершённым тренировкам
-          </Text>
+          </AppText>
         </View>
 
-        <Text
-          style={[
-            styles.progressChange,
-            totalChange > 0 && styles.positiveText,
-            totalChange < 0 && styles.negativeText,
-          ]}
+        <AppText
+          variant="bodyStrong"
+          tone={
+            visibleItems.length < 2
+              ? 'muted'
+              : change > 0
+                ? 'success'
+                : change < 0
+                  ? 'danger'
+                  : 'muted'
+          }
         >
-          {totalChange > 0 ? '+' : ''}
-          {formatDecimal(totalChange)} кг
-        </Text>
+          {visibleItems.length < 2
+            ? 'Первый результат'
+            : formatChange(change)}
+        </AppText>
       </View>
 
-      <View style={styles.progressChart}>
+      <View style={styles.chart}>
         {visibleItems.map((item) => {
-          const barHeight = Math.max(
-            7,
-            (item.max_weight_kg / maxValue) * 115,
+          const height = Math.max(
+            6,
+            (item.max_weight_kg / maxValue) * 116,
           )
 
           return (
-            <View
-              key={item.session_id}
-              style={styles.progressColumn}
-            >
-              <Text style={styles.progressBarValue}>
+            <View key={item.session_id} style={styles.chartColumn}>
+              <AppText variant="caption" tone="secondary">
                 {formatDecimal(item.max_weight_kg)}
-              </Text>
+              </AppText>
 
-              <View style={styles.progressBarArea}>
+              <View style={styles.chartBarArea}>
                 <View
                   style={[
-                    styles.progressBar,
-                    { height: barHeight },
+                    styles.chartBar,
+                    {
+                      height,
+                      backgroundColor: theme.colors.accent,
+                    },
                   ]}
                 />
               </View>
 
-              <Text style={styles.progressDate}>
-                {formatShortDate(item.workout_date)}
-              </Text>
+              <AppText variant="caption" tone="muted">
+                {formatDate(item.workout_date)}
+              </AppText>
             </View>
           )
         })}
       </View>
 
-      <View style={styles.progressStatsRow}>
-        <View>
-          <Text style={styles.progressStatsLabel}>
-            Последний вес
-          </Text>
-          <Text style={styles.progressStatsValue}>
+      <Divider />
+
+      <View style={styles.progressStats}>
+        <View style={styles.progressStat}>
+          <AppText variant="overline" tone="muted">
+            ПОСЛЕДНИЙ ВЕС
+          </AppText>
+          <AppText variant="bodyStrong">
             {formatDecimal(latest.max_weight_kg)} кг
-          </Text>
+          </AppText>
         </View>
 
-        <View>
-          <Text style={styles.progressStatsLabel}>
-            Повторения
-          </Text>
-          <Text style={styles.progressStatsValue}>
-            {latest.max_reps}
-          </Text>
+        <View style={styles.progressStat}>
+          <AppText variant="overline" tone="muted">
+            ПОВТОРЫ
+          </AppText>
+          <AppText variant="bodyStrong">{latest.max_reps}</AppText>
         </View>
 
-        <View>
-          <Text style={styles.progressStatsLabel}>
-            Подходы
-          </Text>
-          <Text style={styles.progressStatsValue}>
-            {latest.completed_sets}
-          </Text>
+        <View style={styles.progressStat}>
+          <AppText variant="overline" tone="muted">
+            ПОДХОДЫ
+          </AppText>
+          <AppText variant="bodyStrong">{latest.completed_sets}</AppText>
         </View>
       </View>
-    </View>
+    </Card>
   )
 }
 
 // ============================================
-// СТРОКА СВОДКИ ПРОГРЕССА
+// СВОДКА ИЗМЕНЕНИЯ ВЕСОВ
 // ============================================
 
-function ProgressSummaryRow({
-  item,
-}: {
-  item: ProgressSummaryItem
-}) {
+function SummaryRow({ item }: { item: ProgressSummaryItem }) {
+  const styles = useStyles()
+
   const positive = item.weight_change_kg > 0
   const negative = item.weight_change_kg < 0
 
   return (
-    <View style={styles.summaryRow}>
-      <View style={styles.summaryInfo}>
-        <Text style={styles.summaryName}>
-          {item.exercise_name}
-        </Text>
-
-        <Text style={styles.summaryDescription}>
-          {item.workouts_count} тренировок ·{' '}
-          {formatDecimal(item.latest_max_weight_kg)} кг сейчас
-        </Text>
+    <View style={styles.listRow}>
+      <View style={styles.flex}>
+        <AppText variant="bodyStrong">{item.exercise_name}</AppText>
+        <AppText variant="caption" tone="muted">
+          {item.workouts_count}{' '}
+          {pluralize(item.workouts_count, [
+            'тренировка',
+            'тренировки',
+            'тренировок',
+          ])}{' '}
+          · {formatDecimal(item.latest_max_weight_kg)} кг сейчас
+        </AppText>
       </View>
 
-      <Text
-        style={[
-          styles.summaryChange,
-          positive && styles.positiveText,
-          negative && styles.negativeText,
-        ]}
+      <AppText
+        variant="bodyStrong"
+        tone={positive ? 'success' : negative ? 'danger' : 'muted'}
       >
         {formatChange(item.weight_change_kg)}
-      </Text>
+      </AppText>
     </View>
   )
 }
 
 // ============================================
-// НАГРУЗКА НА МЫШЕЧНЫЕ ГРУППЫ
+// НАГРУЗКА НА МЫШЦЫ
 // ============================================
 
 function MuscleGroupChart({
@@ -489,1295 +393,702 @@ function MuscleGroupChart({
 }: {
   items: MuscleGroupStatisticsItem[]
 }) {
+  const styles = useStyles()
+
   const sortedItems = [...items].sort(
     (a, b) => b.completed_sets - a.completed_sets,
   )
-
   const maxSets = Math.max(
     1,
     ...sortedItems.map((item) => item.completed_sets),
   )
 
+  if (sortedItems.length === 0) {
+    return (
+      <Card>
+        <EmptyState
+          compact
+          icon="body-outline"
+          title="Пока нет данных"
+          description="Нагрузка появится после завершённых тренировок."
+        />
+      </Card>
+    )
+  }
+
   return (
-    <View style={styles.chartCard}>
-      <Text style={styles.chartTitle}>
-        Распределение нагрузки
-      </Text>
+    <Card style={styles.muscleCard}>
+      {sortedItems.map((item, index) => (
+        <View key={item.muscle_group} style={styles.muscleItem}>
+          {index > 0 ? <Divider /> : null}
 
-      <Text style={styles.chartHint}>
-        По количеству выполненных подходов
-      </Text>
-
-      {sortedItems.length === 0 ? (
-        <View style={styles.chartEmpty}>
-          <Text style={styles.chartEmptyTitle}>
-            Пока нет данных
-          </Text>
-        </View>
-      ) : (
-        sortedItems.map((item) => (
-          <View
-            key={item.muscle_group}
-            style={styles.muscleRow}
-          >
+          <View style={styles.muscleBody}>
             <View style={styles.muscleHeader}>
-              <Text style={styles.muscleName}>
-                {item.label}
-              </Text>
+              <AppText variant="bodyStrong">
+                {item.label || MUSCLE_LABELS[item.muscle_group] || 'Другое'}
+              </AppText>
 
-              <Text style={styles.muscleCount}>
-                {item.completed_sets} подходов
-              </Text>
+              <AppText variant="caption" tone="secondary">
+                {item.completed_sets}{' '}
+                {pluralize(item.completed_sets, [
+                  'подход',
+                  'подхода',
+                  'подходов',
+                ])}
+              </AppText>
             </View>
 
-            <View style={styles.muscleBarBackground}>
-              <View
-                style={[
-                  styles.muscleBar,
-                  {
-                    width: `${
-                      (item.completed_sets / maxSets) * 100
-                    }%`,
-                  },
-                ]}
-              />
-            </View>
+            <ProgressBar
+              value={item.completed_sets / maxSets}
+              height={7}
+            />
 
-            <Text style={styles.muscleDetails}>
-              {item.workouts_count} тренировок ·{' '}
-              {formatNumber(item.total_volume_kg)} кг объёма
-            </Text>
+            <AppText variant="caption" tone="muted">
+              {item.workouts_count}{' '}
+              {pluralize(item.workouts_count, [
+                'тренировка',
+                'тренировки',
+                'тренировок',
+              ])}{' '}
+              · {formatNumber(item.total_volume_kg)} кг объёма
+            </AppText>
           </View>
-        ))
-      )}
-    </View>
+        </View>
+      ))}
+    </Card>
   )
 }
 
 // ============================================
-// КАРТОЧКА ЛИЧНОГО РЕКОРДА
+// ЛИЧНЫЕ РЕКОРДЫ
 // ============================================
 
-function RecordRow({
-  record,
-  last,
-}: {
-  record: PersonalRecord
-  last: boolean
-}) {
+function RecordRow({ record }: { record: PersonalRecord }) {
+  const theme = useTheme()
+  const styles = useStyles()
+
   return (
-    <View
-      style={[
-        styles.recordRow,
-        last && styles.recordLast,
-      ]}
-    >
-      <View style={styles.recordLeft}>
-        <View style={styles.recordIcon}>
-          <Text style={styles.recordIconText}>PR</Text>
-        </View>
-
-        <View style={styles.recordInfo}>
-          <Text style={styles.recordName}>
-            {record.exercise_name}
-          </Text>
-
-          <Text style={styles.recordDate}>
-            {formatRecordDate(record.record_date)}
-          </Text>
-        </View>
+    <View style={styles.listRow}>
+      <View style={styles.flex}>
+        <AppText variant="bodyStrong">{record.exercise_name}</AppText>
+        <AppText variant="caption" tone="muted">
+          {formatDate(record.record_date)} · {record.record_reps}{' '}
+          {pluralize(record.record_reps, [
+            'повторение',
+            'повторения',
+            'повторений',
+          ])}
+        </AppText>
       </View>
 
-      <View style={styles.recordRight}>
-        <Text style={styles.recordValue}>
+      <View
+        style={[
+          styles.recordBadge,
+          { backgroundColor: theme.colors.accentSoft },
+        ]}
+      >
+        <AppText variant="caption" tone="accent" style={styles.recordText}>
           {formatDecimal(record.record_weight_kg)} кг
-        </Text>
-
-        <Text style={styles.recordReps}>
-          {record.record_reps} повторений
-        </Text>
-
-        {record.max_reps !== undefined && (
-          <Text style={styles.recordExtra}>
-            Макс. повторений: {record.max_reps}
-          </Text>
-        )}
+        </AppText>
       </View>
     </View>
   )
 }
 
 // ============================================
-// ОСНОВНОЙ ЭКРАН СТАТИСТИКИ
+// ОСНОВНОЙ ЭКРАН
 // ============================================
 
 export default function StatisticsScreen() {
+  const theme = useTheme()
+  const styles = useStyles()
   const [period, setPeriod] = useState<Period>('7')
-
-  const [statistics, setStatistics] =
-    useState<WorkoutStatistics | null>(null)
-
-  const [records, setRecords] =
-    useState<PersonalRecord[]>([])
-
-  const [frequency, setFrequency] =
-    useState<WorkoutFrequency | null>(null)
-
-  const [exerciseStatistics, setExerciseStatistics] =
-    useState<ExerciseStatisticsItem[]>([])
-
-  const [progressSummary, setProgressSummary] =
-    useState<ProgressSummaryItem[]>([])
-
-  const [muscleGroups, setMuscleGroups] =
-    useState<MuscleGroupStatisticsItem[]>([])
-
-  const [selectedExercise, setSelectedExercise] =
-    useState('')
-
-  const [exerciseProgress, setExerciseProgress] =
-    useState<ExerciseProgressItem[]>([])
-
-  const [loading, setLoading] = useState(true)
-  const [progressLoading, setProgressLoading] =
-    useState(false)
-
+  const [selectedExercise, setSelectedExercise] = useState('')
   const [refreshing, setRefreshing] = useState(false)
 
-  const [error, setError] = useState<string | null>(null)
+  const today = todayApiDate()
 
-  const [progressError, setProgressError] =
-    useState<string | null>(null)
-
-  const [refreshKey, setRefreshKey] = useState(0)
-
-  // ==========================================
-  // ЗАГРУЗКА ОСНОВНЫХ ДАННЫХ
-  // ==========================================
-
-  useEffect(() => {
-    let isMounted = true
-
-    async function loadData() {
-      if (isMounted) {
-        setLoading(true)
-        setError(null)
-      }
-
-      const { dateFrom, dateTo } = getDateRange(period)
-
-      try {
-        const [
-          statisticsData,
-          recordsData,
-          frequencyData,
-          exerciseData,
-          summaryData,
-          muscleData,
-        ] = await Promise.all([
-          getStatistics(dateFrom, dateTo),
-          getPersonalRecords(dateFrom, dateTo),
-          getWorkoutFrequency(dateFrom, dateTo),
-          getExerciseStatistics(dateFrom, dateTo),
-          getProgressSummary(dateFrom, dateTo),
-          getMuscleGroupStatistics(dateFrom, dateTo),
-        ])
-
-        if (!isMounted) return
-
-        setStatistics(statisticsData)
-        setRecords(recordsData)
-        setFrequency(frequencyData)
-        setExerciseStatistics(exerciseData)
-        setProgressSummary(summaryData)
-        setMuscleGroups(muscleData)
-
-        // Сохраняем выбранное упражнение,
-        // если оно присутствует в новом периоде.
-        setSelectedExercise((current) => {
-          if (
-            current &&
-            exerciseData.some(
-              (item) => item.exercise_name === current,
-            )
-          ) {
-            return current
-          }
-
-          return exerciseData[0]?.exercise_name ?? ''
-        })
-      } catch (requestError) {
-        if (!isMounted) return
-
-        setError(
-          requestError instanceof Error
-            ? requestError.message
-            : 'Не удалось загрузить статистику.',
-        )
-      } finally {
-        if (isMounted) {
-          setLoading(false)
-          setRefreshing(false)
-        }
-      }
+  const range = useMemo(() => {
+    if (period === 'all') {
+      return { from: undefined, to: undefined }
     }
 
-    void loadData()
-
-    return () => {
-      isMounted = false
+    return {
+      from: addDays(today, period === '7' ? -6 : -29),
+      to: today,
     }
-  }, [period, refreshKey])
+  }, [period, today])
 
-  // ==========================================
-  // ЗАГРУЗКА ИСТОРИИ ВЫБРАННОГО УПРАЖНЕНИЯ
-  // ==========================================
+  const statsQuery = useQuery({
+    queryKey: queryKeys.statistics.summary(range.from, range.to),
+    queryFn: () => getStatistics(range.from, range.to),
+  })
 
-  useEffect(() => {
-    let isMounted = true
+  const frequencyQuery = useQuery({
+    queryKey: queryKeys.statistics.frequency(range.from, range.to),
+    queryFn: () => getWorkoutFrequency(range.from, range.to),
+  })
 
-    async function loadExerciseProgress() {
-      if (!selectedExercise) {
-        setExerciseProgress([])
-        setProgressLoading(false)
-        setProgressError(null)
-        return
-      }
+  const exercisesQuery = useQuery({
+    queryKey: queryKeys.statistics.exercises(range.from, range.to),
+    queryFn: () => getExerciseStatistics(range.from, range.to),
+  })
 
-      setProgressLoading(true)
-      setProgressError(null)
+  const summaryQuery = useQuery({
+    queryKey: queryKeys.statistics.progressSummary(range.from, range.to),
+    queryFn: () => getProgressSummary(range.from, range.to),
+  })
 
-      const { dateFrom, dateTo } = getDateRange(period)
+  const muscleQuery = useQuery({
+    queryKey: queryKeys.statistics.muscleGroups(range.from, range.to),
+    queryFn: () => getMuscleGroupStatistics(range.from, range.to),
+  })
 
-      try {
-        const data = await getExerciseProgress(
-          selectedExercise,
-          dateFrom,
-          dateTo,
-        )
+  const recordsQuery = useQuery({
+    queryKey: queryKeys.statistics.records(range.from, range.to),
+    queryFn: () => getPersonalRecords(range.from, range.to),
+  })
 
-        if (!isMounted) return
+  const recoveryQuery = useQuery({
+    queryKey: queryKeys.statistics.recovery,
+    queryFn: getMuscleGroupRecovery,
+  })
 
-        setExerciseProgress(data)
-      } catch (requestError) {
-        if (!isMounted) return
+  const exercises = exercisesQuery.data ?? []
 
-        setProgressError(
-          requestError instanceof Error
-            ? requestError.message
-            : 'Не удалось загрузить прогресс упражнения.',
-        )
+  const activeExercise = exercises.some(
+    (item) => item.exercise_name === selectedExercise,
+  )
+    ? selectedExercise
+    : exercises[0]?.exercise_name ?? ''
 
-        setExerciseProgress([])
-      } finally {
-        if (isMounted) {
-          setProgressLoading(false)
-        }
-      }
-    }
+  const progressQuery = useQuery({
+    queryKey: queryKeys.statistics.progress(
+      activeExercise,
+      range.from,
+      range.to,
+    ),
+    queryFn: () =>
+      getExerciseProgress(activeExercise, range.from, range.to),
+    enabled: activeExercise.length > 0,
+  })
 
-    void loadExerciseProgress()
+  const statistics = statsQuery.data
+  const frequency = frequencyQuery.data
+  const summary = summaryQuery.data ?? []
+  const muscleGroups = muscleQuery.data ?? []
+  const records = recordsQuery.data ?? []
+  const recovery = (recoveryQuery.data ?? []).filter(
+    (item) => item.last_workout_at !== null,
+  )
 
-    return () => {
-      isMounted = false
-    }
-  }, [selectedExercise, period, refreshKey])
+  const frequencyItems =
+    period === 'all' ? frequency?.monthly ?? [] : frequency?.weekly ?? []
 
-  // ==========================================
-  // ОБНОВЛЕНИЕ ДАННЫХ
-  // ==========================================
-
-  function handleRefresh() {
-    setRefreshing(true)
-    setRefreshKey((value) => value + 1)
-  }
-
-  // ==========================================
-  // ПОДГОТОВКА ДАННЫХ ДЛЯ ГРАФИКОВ
-  // ==========================================
-
-  const chartItems =
-    period === 'all'
-      ? frequency?.monthly ?? []
-      : frequency?.weekly ?? []
-
-  const chartTitle =
-    period === 'all'
-      ? 'По месяцам'
-      : 'По неделям'
-
-  const sortedSummary = [...progressSummary]
+  const sortedSummary = [...summary]
     .sort(
       (a, b) =>
-        Math.abs(b.weight_change_kg) -
-        Math.abs(a.weight_change_kg),
+        Math.abs(b.weight_change_kg) - Math.abs(a.weight_change_kg),
     )
     .slice(0, 8)
 
-  // ==========================================
-  // ОСНОВНЫЕ ПОКАЗАТЕЛИ
-  // ==========================================
-
-  const metrics = [
-    {
-      title: 'Тренировки',
-      value: statistics
-        ? formatNumber(statistics.completed_workouts)
-        : '—',
-      description: 'Всего завершено',
-    },
-    {
-      title: 'Подходы',
-      value: statistics
-        ? formatNumber(statistics.completed_sets)
-        : '—',
-      description: 'Всего выполнено',
-    },
-    {
-      title: 'Общий объём',
-      value: statistics
-        ? formatNumber(statistics.total_volume_kg)
-        : '—',
-      description: 'Килограммы × повторения',
-    },
-    {
-      title: 'Время',
-      value: statistics?.total_duration_formatted ?? '—',
-      description: 'Часы : минуты : секунды',
-    },
+  const coreQueries = [
+    statsQuery,
+    frequencyQuery,
+    exercisesQuery,
+    summaryQuery,
+    muscleQuery,
+    recordsQuery,
   ]
 
-  // ==========================================
-  // ИНТЕРФЕЙС
-  // ==========================================
+  const isInitialLoading = coreQueries.every(
+    (query) => query.isPending,
+  )
+  const hasCoreError = coreQueries.some((query) => query.isError)
+  const coreError = coreQueries.find(
+    (query) => query.isError,
+  )?.error
+
+  async function handleRefresh() {
+    setRefreshing(true)
+
+    try {
+      await Promise.all(
+        coreQueries.map((query) => query.refetch()),
+      )
+      await recoveryQuery.refetch()
+
+      if (activeExercise) {
+        await progressQuery.refetch()
+      }
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
+  function retryAll() {
+    coreQueries.forEach((query) => query.refetch())
+    recoveryQuery.refetch()
+  }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={handleRefresh}
-            tintColor={COLORS.purple}
-            colors={[COLORS.purple]}
-          />
-        }
-      >
-        {/* ЗАГОЛОВОК */}
-
-        <Text style={styles.tag}>
+    <Screen
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={handleRefresh}
+          tintColor={theme.colors.accent}
+          colors={[theme.colors.accent]}
+        />
+      }
+    >
+      <View style={styles.header}>
+        <AppText variant="overline" tone="accent">
           COACH • ANALYTICS
-        </Text>
+        </AppText>
+        <AppText variant="display">Статистика</AppText>
+        <AppText variant="caption" tone="muted">
+          Анализируй результаты и следи за прогрессом.
+        </AppText>
+      </View>
 
-        <Text style={styles.title}>
-          Статистика
-        </Text>
+      <SegmentedControl<Period>
+        options={[
+          { value: '7', label: '7 дней' },
+          { value: '30', label: '30 дней' },
+          { value: 'all', label: 'Всё время' },
+        ]}
+        value={period}
+        onChange={setPeriod}
+      />
 
-        <Text style={styles.subtitle}>
-          Анализируй результаты и следи за своим прогрессом.
-        </Text>
-
-        {/* ПЕРИОД */}
-
-        <View style={styles.periodRow}>
-          <PeriodButton
-            title="7 дней"
-            active={period === '7'}
-            onPress={() => setPeriod('7')}
+      {isInitialLoading ? (
+        <Card style={styles.loadingCard}>
+          <LoadingState title="Собираем статистику…" />
+        </Card>
+      ) : hasCoreError && !statistics ? (
+        <Card style={styles.loadingCard}>
+          <ErrorState
+            title="Не удалось загрузить статистику"
+            description={
+              coreError instanceof Error
+                ? coreError.message
+                : 'Проверь соединение и попробуй снова.'
+            }
+            onRetry={retryAll}
           />
-
-          <PeriodButton
-            title="30 дней"
-            active={period === '30'}
-            onPress={() => setPeriod('30')}
-          />
-
-          <PeriodButton
-            title="Всё время"
-            active={period === 'all'}
-            onPress={() => setPeriod('all')}
-          />
-        </View>
-
-        {/* ОШИБКА ЗАГРУЗКИ */}
-
-        {error && (
-          <View style={styles.errorCard}>
-            <Text style={styles.errorTitle}>
-              Не удалось загрузить данные
-            </Text>
-
-            <Text style={styles.errorText}>
-              {error}
-            </Text>
-
-            <Pressable
-              style={styles.retryButton}
-              onPress={handleRefresh}
-            >
-              <Text style={styles.retryText}>
-                Попробовать снова
-              </Text>
-            </Pressable>
-          </View>
-        )}
-
-        {/* ОСНОВНОЙ КОНТЕНТ */}
-
-        {loading && !statistics ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator
-              size="large"
-              color={COLORS.purple}
+        </Card>
+      ) : (
+        <>
+          <View style={styles.section}>
+            <SectionHeader
+              title="Основные показатели"
+              subtitle="За выбранный период"
             />
 
-            <Text style={styles.loadingText}>
-              Загружаем статистику...
-            </Text>
+            <View style={styles.metricsRow}>
+              <StatTile
+                label="Тренировки"
+                value={
+                  statistics
+                    ? formatNumber(statistics.completed_workouts)
+                    : '—'
+                }
+                icon="barbell-outline"
+                hint="завершено"
+              />
+              <StatTile
+                label="Подходы"
+                value={
+                  statistics
+                    ? formatNumber(statistics.completed_sets)
+                    : '—'
+                }
+                icon="layers-outline"
+                tone="success"
+                hint="выполнено"
+              />
+            </View>
+
+            <View style={styles.metricsRow}>
+              <StatTile
+                label="Объём"
+                value={
+                  statistics
+                    ? formatNumber(statistics.total_volume_kg)
+                    : '—'
+                }
+                unit="кг"
+                icon="trending-up-outline"
+                tone="warning"
+                hint="кг × повторения"
+              />
+              <StatTile
+                label="Время"
+                value={statistics?.total_duration_formatted ?? '—'}
+                icon="time-outline"
+                tone="info"
+                hint="часы : минуты"
+              />
+            </View>
           </View>
-        ) : (
-          <>
-            {/* ОСНОВНЫЕ ПОКАЗАТЕЛИ */}
 
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>
-                Основные показатели
-              </Text>
-
-              {loading && (
-                <ActivityIndicator
-                  size="small"
-                  color={COLORS.purple}
-                />
-              )}
-            </View>
-
-            <View style={styles.metricsGrid}>
-              {metrics.map((metric) => (
-                <StatCard
-                  key={metric.title}
-                  title={metric.title}
-                  value={metric.value}
-                  description={metric.description}
-                />
-              ))}
-            </View>
-
-            {/* АКТИВНОСТЬ */}
-
-            <Text style={styles.sectionTitle}>
-              Тренировочная активность
-            </Text>
+          <View style={styles.section}>
+            <SectionHeader title="Тренировочная активность" />
 
             <ActivityChart
-              items={chartItems}
-              title={chartTitle}
+              items={frequencyItems}
+              monthly={period === 'all'}
+            />
+          </View>
+
+          <View style={styles.section}>
+            <SectionHeader
+              title="Прогресс упражнений"
+              subtitle="Динамика рабочих весов"
             />
 
-            {/* ПРОГРЕСС УПРАЖНЕНИЙ */}
-
-            <Text style={styles.sectionTitle}>
-              Прогресс упражнений
-            </Text>
-
-            <Text style={styles.sectionSubtitle}>
-              Выбери упражнение, чтобы посмотреть динамику
-              рабочих весов.
-            </Text>
-
-            {exerciseStatistics.length === 0 ? (
-              <View style={styles.emptyCard}>
-                <Text style={styles.emptyTitle}>
-                  Пока нет упражнений
-                </Text>
-
-                <Text style={styles.emptyText}>
-                  Завершённые тренировки с выполненными
-                  подходами появятся здесь.
-                </Text>
-              </View>
+            {exercises.length === 0 ? (
+              <Card>
+                <EmptyState
+                  icon="analytics-outline"
+                  title="Пока нет упражнений"
+                  description="Заверши тренировку с подходами, чтобы увидеть динамику."
+                />
+              </Card>
             ) : (
               <>
-                <ExerciseSelector
-                  exercises={exerciseStatistics}
-                  selectedExercise={selectedExercise}
-                  onSelect={setSelectedExercise}
-                />
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.chips}
+                >
+                  {exercises.map((exercise) => {
+                    const selected =
+                      activeExercise === exercise.exercise_name
 
-                {progressLoading ? (
-                  <View style={styles.progressLoading}>
-                    <ActivityIndicator
-                      size="small"
-                      color={COLORS.purple}
+                    return (
+                      <Pressable
+                        key={exercise.exercise_name}
+                        onPress={() =>
+                          setSelectedExercise(exercise.exercise_name)
+                        }
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor: selected
+                              ? theme.colors.accentSoft
+                              : theme.colors.surface,
+                            borderColor: selected
+                              ? theme.colors.accent
+                              : theme.colors.border,
+                            borderRadius: theme.radii.pill,
+                          },
+                        ]}
+                      >
+                        <AppText
+                          variant="label"
+                          tone={selected ? 'accent' : 'secondary'}
+                          numberOfLines={1}
+                        >
+                          {exercise.exercise_name}
+                        </AppText>
+                      </Pressable>
+                    )
+                  })}
+                </ScrollView>
+
+                {progressQuery.isPending ? (
+                  <Card>
+                    <LoadingState compact title="Загружаем прогресс…" />
+                  </Card>
+                ) : progressQuery.isError ? (
+                  <Card>
+                    <ErrorState
+                      compact
+                      title="Прогресс недоступен"
+                      description={progressQuery.error?.message}
+                      onRetry={() => progressQuery.refetch()}
                     />
-                    <Text style={styles.loadingText}>
-                      Загружаем прогресс...
-                    </Text>
-                  </View>
-                ) : progressError ? (
-                  <View style={styles.errorCard}>
-                    <Text style={styles.errorText}>
-                      {progressError}
-                    </Text>
-                  </View>
+                  </Card>
                 ) : (
                   <ExerciseProgressChart
-                    items={exerciseProgress}
+                    items={progressQuery.data ?? []}
                   />
                 )}
               </>
             )}
+          </View>
 
-            {/* СВОДКА ПРОГРЕССА */}
+          <View style={styles.section}>
+            <SectionHeader
+              title="Изменение весов"
+              subtitle="Первый и последний результат"
+            />
 
-            <Text style={styles.sectionTitle}>
-              Изменение рабочих весов
-            </Text>
-
-            <Text style={styles.sectionSubtitle}>
-              Сравнение первого и последнего результата
-              за выбранный период.
-            </Text>
-
-            <View style={styles.summaryCard}>
+            <Card padding="sm">
               {sortedSummary.length === 0 ? (
-                <View style={styles.recordsEmpty}>
-                  <Text style={styles.recordsEmptyTitle}>
-                    Пока нет данных
-                  </Text>
-
-                  <Text style={styles.recordsEmptyText}>
-                    Сводка появится после завершённых
-                    тренировок.
-                  </Text>
-                </View>
+                <EmptyState
+                  compact
+                  icon="swap-vertical-outline"
+                  title="Пока нет данных"
+                  description="Сводка появится после завершённых тренировок."
+                />
               ) : (
-                sortedSummary.map((item) => (
-                  <ProgressSummaryRow
-                    key={item.exercise_name}
-                    item={item}
-                  />
+                sortedSummary.map((item, index) => (
+                  <View key={item.exercise_name}>
+                    {index > 0 ? <Divider /> : null}
+                    <SummaryRow item={item} />
+                  </View>
                 ))
               )}
-            </View>
+            </Card>
+          </View>
 
-            {/* МЫШЕЧНЫЕ ГРУППЫ */}
-
-            <Text style={styles.sectionTitle}>
-              Нагрузка на мышцы
-            </Text>
-
-            <Text style={styles.sectionSubtitle}>
-              Посмотри, как распределяются выполненные
-              подходы между мышечными группами.
-            </Text>
+          <View style={styles.section}>
+            <SectionHeader
+              title="Нагрузка на мышцы"
+              subtitle="По выполненным подходам"
+            />
 
             <MuscleGroupChart items={muscleGroups} />
+          </View>
 
-            {/* ЛИЧНЫЕ РЕКОРДЫ */}
+          <View style={styles.section}>
+            <SectionHeader
+              title="Восстановление"
+              subtitle="Когда мышцы готовы к работе"
+            />
 
-            <Text style={styles.sectionTitle}>
-              Личные рекорды
-            </Text>
+            {recoveryQuery.isPending ? (
+              <Card>
+                <LoadingState compact title="Проверяем восстановление…" />
+              </Card>
+            ) : recovery.length === 0 ? (
+              <Card>
+                <EmptyState
+                  compact
+                  icon="bed-outline"
+                  title="Пока нет данных"
+                  description="Отдохни и возвращайся к тренировкам."
+                />
+              </Card>
+            ) : (
+              <Card style={styles.recoveryCard}>
+                {recovery.map((item, index) => {
+                  const status = getRecoveryStatus(
+                    item.days_since_last_workout,
+                  )
 
-            <View style={styles.recordsCard}>
+                  return (
+                    <View key={item.muscle_group}>
+                      {index > 0 ? <Divider /> : null}
+
+                      <View style={styles.recoveryRow}>
+                        <View style={styles.flex}>
+                          <AppText variant="bodyStrong">
+                            {item.label ||
+                              MUSCLE_LABELS[item.muscle_group] ||
+                              'Другое'}
+                          </AppText>
+                          <AppText variant="caption" tone="muted">
+                            {getRecoveryCaption(
+                              item.days_since_last_workout,
+                            )}
+                            {item.completed_sets_last_7_days > 0
+                              ? ` · ${item.completed_sets_last_7_days} подходов за неделю`
+                              : ''}
+                          </AppText>
+                        </View>
+
+                        <Badge label={status.label} tone={status.tone} />
+                      </View>
+                    </View>
+                  )
+                })}
+              </Card>
+            )}
+          </View>
+
+          <View style={styles.section}>
+            <SectionHeader
+              title="Личные рекорды"
+              subtitle="Лучшие результаты упражнений"
+            />
+
+            <Card padding="sm">
               {records.length === 0 ? (
-                <View style={styles.recordsEmpty}>
-                  <Text style={styles.recordsEmptyTitle}>
-                    Пока нет рекордов
-                  </Text>
-
-                  <Text style={styles.recordsEmptyText}>
-                    Здесь появятся лучшие результаты
-                    твоих упражнений.
-                  </Text>
-                </View>
+                <EmptyState
+                  compact
+                  icon="trophy-outline"
+                  title="Пока нет рекордов"
+                  description="Здесь появятся лучшие результаты."
+                />
               ) : (
                 records.slice(0, 10).map((record, index) => (
-                  <RecordRow
-                    key={record.exercise_name}
-                    record={record}
-                    last={
-                      index === Math.min(records.length, 10) - 1
-                    }
-                  />
+                  <View key={record.exercise_name}>
+                    {index > 0 ? <Divider /> : null}
+                    <RecordRow record={record} />
+                  </View>
                 ))
               )}
+            </Card>
+          </View>
+
+          <Card variant="accent" style={styles.tipCard}>
+            <View style={styles.tipHeader}>
+              <Ionicons
+                name="pulse-outline"
+                size={20}
+                color={theme.colors.accent}
+              />
+              <AppText variant="heading">Твой прогресс</AppText>
             </View>
 
-            {/* ИНФОРМАЦИОННЫЙ БЛОК */}
+            <AppText variant="caption" tone="secondary">
+              Coach сохраняет результаты завершённых тренировок.
+              Следи за рабочими весами, объёмом и распределением
+              нагрузки на мышцы.
+            </AppText>
+          </Card>
+        </>
+      )}
 
-            <View style={styles.progressCard}>
-              <Text style={styles.progressTitle}>
-                Твой прогресс
-              </Text>
-
-              <Text style={styles.progressText}>
-                Coach сохраняет результаты завершённых
-                тренировок. Следи за рабочими весами,
-                тренировочным объёмом и распределением
-                нагрузки на мышцы.
-              </Text>
-            </View>
-          </>
-        )}
-
-        {/* ПОДВАЛ */}
-
-        <View style={styles.footer}>
-          <Text style={styles.footerText}>
-            COACH • PERSONAL FITNESS
-          </Text>
-        </View>
-      </ScrollView>
-    </SafeAreaView>
+      <View style={styles.footer}>
+        <AppText variant="overline" tone="accent">
+          COACH
+        </AppText>
+        <AppText variant="caption" tone="muted">
+          PERSONAL FITNESS
+        </AppText>
+      </View>
+    </Screen>
   )
 }
 
-// ============================================
-// СТИЛИ
-// ============================================
-
-const styles = StyleSheet.create({
-  container: {
+const useStyles = makeStyles((theme) => ({
+  flex: {
     flex: 1,
-    backgroundColor: COLORS.background,
   },
-
-  content: {
-    padding: 20,
-    paddingBottom: 35,
+  header: {
+    marginBottom: theme.spacing.xl,
   },
-
-  tag: {
-    color: COLORS.purple,
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1.5,
-    marginTop: 12,
+  loadingCard: {
+    marginTop: theme.spacing.lg,
   },
-
-  title: {
-    color: COLORS.text,
-    fontSize: 32,
-    fontWeight: '900',
-    marginTop: 10,
+  section: {
+    gap: theme.spacing.md,
+    marginTop: theme.spacing.xl,
   },
-
-  subtitle: {
-    color: COLORS.secondary,
-    fontSize: 13,
-    lineHeight: 20,
-    marginTop: 8,
-  },
-
-  sectionHeader: {
+  metricsRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: theme.spacing.md,
   },
-
-  sectionTitle: {
-    color: COLORS.text,
-    fontSize: 18,
-    fontWeight: '800',
-    marginTop: 29,
-    marginBottom: 14,
-  },
-
-  sectionSubtitle: {
-    color: COLORS.secondary,
-    fontSize: 11,
-    lineHeight: 17,
-    marginTop: -7,
-    marginBottom: 13,
-  },
-
-  // ПЕРИОД
-
-  periodRow: {
-    flexDirection: 'row',
-    backgroundColor: COLORS.card,
-    padding: 5,
-    borderRadius: 13,
-    marginTop: 25,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-
-  periodItem: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 11,
-    borderRadius: 9,
-  },
-
-  periodActive: {
-    backgroundColor: '#302343',
-  },
-
-  periodText: {
-    color: COLORS.secondary,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-
-  periodActiveText: {
-    color: COLORS.purple,
-    fontWeight: '800',
-  },
-
-  // ОСНОВНЫЕ ПОКАЗАТЕЛИ
-
-  metricsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
-  },
-
-  statCard: {
-    width: '48%',
-    flexGrow: 1,
-    backgroundColor: COLORS.card,
-    borderRadius: 17,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 15,
-    minHeight: 116,
-  },
-
-  statTitle: {
-    color: COLORS.secondary,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-
-  statValue: {
-    color: COLORS.purple,
-    fontSize: 25,
-    fontWeight: '900',
-    marginTop: 12,
-  },
-
-  statDescription: {
-    color: COLORS.secondary,
-    fontSize: 9,
-    marginTop: 4,
-  },
-
-  // ОБЩИЕ ГРАФИКИ
-
   chartCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 17,
+    gap: theme.spacing.md,
   },
-
-  chartTitle: {
-    color: COLORS.text,
-    fontSize: 14,
-    fontWeight: '800',
-  },
-
   chart: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    height: 155,
-    marginTop: 14,
+    height: 156,
     gap: 8,
+    marginTop: theme.spacing.sm,
   },
-
   chartColumn: {
     flex: 1,
     height: '100%',
     alignItems: 'center',
     justifyContent: 'flex-end',
+    gap: 4,
   },
-
-  chartValue: {
-    color: COLORS.text,
-    fontSize: 10,
-    fontWeight: '700',
-    marginBottom: 5,
-  },
-
   chartBarArea: {
     width: '100%',
-    height: 110,
+    height: 112,
     justifyContent: 'flex-end',
     alignItems: 'center',
   },
-
   chartBar: {
-    width: '65%',
+    width: '66%',
     maxWidth: 30,
-    minHeight: 7,
-    borderRadius: 7,
-    backgroundColor: COLORS.purple,
+    minHeight: 6,
+    borderRadius: 8,
   },
-
-  chartLabel: {
-    color: COLORS.secondary,
-    fontSize: 9,
-    marginTop: 7,
-  },
-
-  chartHint: {
-    color: COLORS.secondary,
-    fontSize: 10,
-    marginTop: 12,
-  },
-
-  chartEmpty: {
-    minHeight: 140,
+  progressHeader: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.md,
   },
-
-  chartEmptyTitle: {
-    color: COLORS.text,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-
-  chartEmptyText: {
-    color: COLORS.secondary,
-    fontSize: 11,
-    marginTop: 7,
-    textAlign: 'center',
-    lineHeight: 17,
-  },
-
-  // ВЫБОР УПРАЖНЕНИЯ
-
-  exerciseSelector: {
-    gap: 8,
-    paddingBottom: 13,
-  },
-
-  exerciseChip: {
-    maxWidth: 190,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 11,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.card,
-  },
-
-  exerciseChipActive: {
-    backgroundColor: '#302343',
-    borderColor: COLORS.purple,
-  },
-
-  exerciseChipText: {
-    color: COLORS.secondary,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-
-  exerciseChipTextActive: {
-    color: COLORS.purple,
-    fontWeight: '800',
-  },
-
-  // ГРАФИК ПРОГРЕССА
-
-  progressChartHeader: {
+  progressStats: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 8,
+    gap: theme.spacing.md,
   },
-
-  progressChange: {
-    fontSize: 13,
-    fontWeight: '900',
+  progressStat: {
+    gap: 3,
   },
-
-  positiveText: {
-    color: COLORS.green,
-  },
-
-  negativeText: {
-    color: COLORS.red,
-  },
-
-  progressChart: {
+  listRow: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
-    height: 165,
-    marginTop: 17,
+    alignItems: 'center',
+    gap: theme.spacing.md,
+    paddingVertical: 13,
+    paddingHorizontal: theme.spacing.xs,
+  },
+  recordBadge: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: theme.radii.pill,
+  },
+  recordText: {
+    fontWeight: '700',
+  },
+  muscleCard: {
+    gap: 2,
+  },
+  muscleItem: {
+    gap: 3,
+  },
+  muscleBody: {
     gap: 7,
+    paddingVertical: 11,
   },
-
-  progressColumn: {
-    flex: 1,
-    height: '100%',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-  },
-
-  progressBarValue: {
-    color: COLORS.text,
-    fontSize: 9,
-    fontWeight: '700',
-    marginBottom: 5,
-  },
-
-  progressBarArea: {
-    width: '100%',
-    height: 115,
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-  },
-
-  progressBar: {
-    width: '70%',
-    maxWidth: 34,
-    minHeight: 7,
-    borderRadius: 7,
-    backgroundColor: COLORS.purple,
-  },
-
-  progressDate: {
-    color: COLORS.secondary,
-    fontSize: 9,
-    marginTop: 7,
-  },
-
-  progressStatsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 20,
-    paddingTop: 15,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-  },
-
-  progressStatsLabel: {
-    color: COLORS.secondary,
-    fontSize: 9,
-  },
-
-  progressStatsValue: {
-    color: COLORS.text,
-    fontSize: 15,
-    fontWeight: '800',
-    marginTop: 5,
-  },
-
-  progressLoading: {
-    minHeight: 130,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  // СВОДКА ПРОГРЕССА
-
-  summaryCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 17,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: 15,
-  },
-
-  summaryRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-  },
-
-  summaryInfo: {
-    flex: 1,
-  },
-
-  summaryName: {
-    color: COLORS.text,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-
-  summaryDescription: {
-    color: COLORS.secondary,
-    fontSize: 10,
-    marginTop: 5,
-  },
-
-  summaryChange: {
-    fontSize: 11,
-    fontWeight: '800',
-  },
-
-  // МЫШЕЧНЫЕ ГРУППЫ
-
-  muscleRow: {
-    marginTop: 19,
-  },
-
   muscleHeader: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 8,
+    gap: theme.spacing.md,
   },
-
-  muscleName: {
-    color: COLORS.text,
-    fontSize: 12,
-    fontWeight: '700',
+  chips: {
+    gap: theme.spacing.sm,
+    paddingBottom: theme.spacing.xs,
   },
-
-  muscleCount: {
-    color: COLORS.purple,
-    fontSize: 11,
-    fontWeight: '800',
-  },
-
-  muscleBarBackground: {
-    height: 8,
-    backgroundColor: '#292433',
-    borderRadius: 8,
-    overflow: 'hidden',
-    marginTop: 9,
-  },
-
-  muscleBar: {
-    height: '100%',
-    backgroundColor: COLORS.purple,
-    borderRadius: 8,
-  },
-
-  muscleDetails: {
-    color: COLORS.secondary,
-    fontSize: 9,
-    marginTop: 6,
-  },
-
-  // РЕКОРДЫ
-
-  recordsCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 17,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: 16,
-  },
-
-  recordRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 15,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-  },
-
-  recordLast: {
-    borderBottomWidth: 0,
-  },
-
-  recordLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 11,
-    flex: 1,
-  },
-
-  recordIcon: {
-    width: 35,
-    height: 35,
-    borderRadius: 11,
-    backgroundColor: '#292039',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  recordIconText: {
-    color: COLORS.purple,
-    fontSize: 11,
-    fontWeight: '900',
-  },
-
-  recordInfo: {
-    flex: 1,
-  },
-
-  recordName: {
-    color: COLORS.text,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-
-  recordDate: {
-    color: COLORS.secondary,
-    fontSize: 9,
-    marginTop: 5,
-  },
-
-  recordRight: {
-    alignItems: 'flex-end',
-    marginLeft: 8,
-  },
-
-  recordValue: {
-    color: COLORS.purple,
-    fontSize: 14,
-    fontWeight: '800',
-  },
-
-  recordReps: {
-    color: COLORS.secondary,
-    fontSize: 9,
-    marginTop: 4,
-  },
-
-  recordExtra: {
-    color: COLORS.green,
-    fontSize: 9,
-    marginTop: 4,
-  },
-
-  recordsEmpty: {
-    alignItems: 'center',
-    paddingVertical: 28,
-  },
-
-  recordsEmptyTitle: {
-    color: COLORS.text,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-
-  recordsEmptyText: {
-    color: COLORS.secondary,
-    fontSize: 10,
-    marginTop: 7,
-    textAlign: 'center',
-    lineHeight: 16,
-  },
-
-  // ПОДСКАЗКА О ПРОГРЕССЕ
-
-  progressCard: {
-    backgroundColor: '#191425',
-    borderWidth: 1,
-    borderColor: '#35264B',
-    borderRadius: 18,
-    padding: 19,
-    marginTop: 22,
-  },
-
-  progressTitle: {
-    color: COLORS.text,
-    fontSize: 16,
-    fontWeight: '800',
-  },
-
-  progressText: {
-    color: COLORS.secondary,
-    fontSize: 11,
-    lineHeight: 19,
-    marginTop: 9,
-  },
-
-  // ПУСТЫЕ СОСТОЯНИЯ
-
-  emptyCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 17,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 22,
-    alignItems: 'center',
-  },
-
-  emptyTitle: {
-    color: COLORS.text,
-    fontSize: 13,
-    fontWeight: '800',
-  },
-
-  emptyText: {
-    color: COLORS.secondary,
-    fontSize: 11,
-    textAlign: 'center',
-    lineHeight: 17,
-    marginTop: 8,
-  },
-
-  // ЗАГРУЗКА И ОШИБКИ
-
-  loadingContainer: {
-    minHeight: 250,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  loadingText: {
-    color: COLORS.secondary,
-    fontSize: 12,
-    marginTop: 13,
-  },
-
-  errorCard: {
-    backgroundColor: '#241719',
-    borderWidth: 1,
-    borderColor: '#63333A',
-    borderRadius: 15,
-    padding: 16,
-    marginTop: 20,
-  },
-
-  errorTitle: {
-    color: COLORS.red,
-    fontSize: 13,
-    fontWeight: '800',
-  },
-
-  errorText: {
-    color: COLORS.text,
-    fontSize: 11,
-    lineHeight: 17,
-    marginTop: 8,
-  },
-
-  retryButton: {
-    alignSelf: 'flex-start',
-    backgroundColor: '#382333',
-    borderRadius: 9,
+  chip: {
+    maxWidth: 180,
+    paddingHorizontal: 14,
     paddingVertical: 9,
-    paddingHorizontal: 13,
-    marginTop: 13,
+    borderWidth: 1,
   },
-
-  retryText: {
-    color: COLORS.purple,
-    fontSize: 11,
-    fontWeight: '800',
+  recoveryCard: {
+    gap: 2,
   },
-
-  // ПОДВАЛ
-
+  recoveryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.md,
+    paddingVertical: 12,
+  },
+  tipCard: {
+    gap: theme.spacing.md,
+    marginTop: theme.spacing.xl,
+  },
+  tipHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+  },
   footer: {
     alignItems: 'center',
-    marginTop: 30,
+    gap: 4,
+    marginTop: theme.spacing.xl,
   },
-
-  footerText: {
-    color: '#514B60',
-    fontSize: 9,
-    fontWeight: '700',
-    letterSpacing: 1.5,
-  },
-})
+}))

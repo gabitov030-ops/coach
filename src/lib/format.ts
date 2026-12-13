@@ -20,7 +20,7 @@ export function formatDecimal(value: number | null | undefined): string {
   return formatNumber(value)
 }
 
-/** Секунды → "1 ч 05 мин" / "45 мин" / "0 мин". */
+/** Секунды → "1 ч 05 мин" / "45 мин" / "44 сек" / "0 мин". */
 export function formatDuration(totalSeconds: number | null | undefined): string {
   const safeSeconds = Math.max(0, Math.round(totalSeconds ?? 0))
   const hours = Math.floor(safeSeconds / 3600)
@@ -28,6 +28,11 @@ export function formatDuration(totalSeconds: number | null | undefined): string 
 
   if (hours > 0) {
     return `${hours} ч ${String(minutes).padStart(2, '0')} мин`
+  }
+
+  // Короткие тренировки не должны выглядеть как «0 мин».
+  if (minutes === 0 && safeSeconds > 0) {
+    return `${safeSeconds} сек`
   }
 
   return `${minutes} мин`

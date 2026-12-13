@@ -1,1903 +1,1195 @@
-import { useCallback, useState } from 'react'
+// Экран тренировок: программы, дни, упражнения и запуск занятия.
 
+import { Ionicons } from '@expo/vector-icons'
 import {
-  ActivityIndicator,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
+import { router } from 'expo-router'
+import { useState } from 'react'
+import {
   Alert,
-  Modal,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native'
 
-import { SafeAreaView } from 'react-native-safe-area-context'
-import { router, useFocusEffect } from 'expo-router'
-
 import {
-  getWorkoutPrograms,
-  getWorkoutDays,
-  getWorkoutExercises,
-  createWorkoutProgram,
-  updateWorkoutProgram,
-  deleteWorkoutProgram,
-  createWorkoutDay,
-  updateWorkoutDay,
-  deleteWorkoutDay,
-  createWorkoutExercise,
-  updateWorkoutExercise,
-  deleteWorkoutExercise,
-  type WorkoutProgram,
-  type WorkoutDay,
-  type WorkoutExercise,
-  type ExercisePayload,
-} from '@/services/workouts'
-
+  AppText,
+  Badge,
+  Button,
+  Card,
+  Divider,
+  EmptyState,
+  ErrorState,
+  IconButton,
+  ListRow,
+  LoadingState,
+  Screen,
+  SectionHeader,
+  Sheet,
+  TextField,
+} from '@/components/ui'
+import { queryKeys } from '@/lib/query-keys'
 import {
   getActiveWorkoutSession,
   startWorkoutSession,
-  type WorkoutHistoryItem,
 } from '@/services/sessions'
+import {
+  createWorkoutDay,
+  createWorkoutExercise,
+  createWorkoutProgram,
+  deleteWorkoutDay,
+  deleteWorkoutExercise,
+  deleteWorkoutProgram,
+  getWorkoutDays,
+  getWorkoutExercises,
+  getWorkoutPrograms,
+  updateWorkoutDay,
+  updateWorkoutExercise,
+  updateWorkoutProgram,
+  type ExercisePayload,
+  type MuscleGroup,
+  type WorkoutDay,
+  type WorkoutExercise,
+  type WorkoutProgram,
+} from '@/services/workouts'
+import { makeStyles, useTheme } from '@/theme'
 
-const COLORS = {
-  background: '#0B0A10',
-  card: '#15131D',
-  purple: '#A78BFA',
-  text: '#F5F3FA',
-  secondary: '#9691A5',
-  border: '#292433',
-  danger: '#F87171',
-  green: '#70D6A0',
+const MUSCLE_GROUPS: Array<{ value: MuscleGroup; label: string }> = [
+  { value: 'chest', label: 'Грудь' },
+  { value: 'back', label: 'Спина' },
+  { value: 'shoulders', label: 'Плечи' },
+  { value: 'biceps', label: 'Бицепс' },
+  { value: 'triceps', label: 'Трицепс' },
+  { value: 'legs', label: 'Ноги' },
+  { value: 'other', label: 'Другое' },
+]
+
+const MUSCLE_LABELS: Record<string, string> = MUSCLE_GROUPS.reduce(
+  (acc, item) => ({ ...acc, [item.value]: item.label }),
+  {},
+)
+
+function parseOptionalNumber(value: string): number | null {
+  if (!value.trim()) {
+    return null
+  }
+
+  const parsed = Number(value.trim().replace(',', '.'))
+
+  if (!Number.isFinite(parsed)) {
+    throw new Error('Проверь числовые значения.')
+  }
+
+  return parsed
 }
 
-const MUSCLE_GROUPS: Record<string, string> = {
-  chest: 'Грудь',
-  back: 'Спина',
-  shoulders: 'Плечи',
-  biceps: 'Бицепс',
-  triceps: 'Трицепс',
-  legs: 'Ноги',
-  other: 'Другое',
+function formatRest(seconds: number): string {
+  if (seconds >= 60 && seconds % 60 === 0) {
+    return `${seconds / 60} мин`
+  }
+
+  return `${seconds} сек`
 }
-
-// ============================================
-// КОМПОНЕНТЫ КАРТОЧЕК
-// ============================================
-
-function ActionButton({
-  title,
-  onPress,
-  secondary = false,
-  danger = false,
-  disabled = false,
-}: {
-  title: string
-  onPress: () => void
-  secondary?: boolean
-  danger?: boolean
-  disabled?: boolean
-}) {
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={disabled}
-      style={({ pressed }) => [
-        styles.actionButton,
-        secondary && styles.secondaryButton,
-        danger && styles.dangerButton,
-        disabled && styles.disabledButton,
-        pressed && !disabled && styles.pressed,
-      ]}
-    >
-      <Text
-        style={[
-          styles.actionButtonText,
-          secondary && styles.secondaryButtonText,
-          danger && styles.dangerButtonText,
-        ]}
-      >
-        {title}
-      </Text>
-    </Pressable>
-  )
-}
-
-function ProgramCard({
-  program,
-  onOpen,
-  onEdit,
-  onDelete,
-}: {
-  program: WorkoutProgram
-  onOpen: () => void
-  onEdit: () => void
-  onDelete: () => void
-}) {
-  return (
-    <View style={styles.programCard}>
-      <Pressable onPress={onOpen} style={styles.programMain}>
-        <View style={styles.programIcon}>
-          <Text style={styles.programIconText}>▤</Text>
-        </View>
-
-        <View style={styles.programInfo}>
-          <Text style={styles.programTitle}>
-            {program.name}
-          </Text>
-
-          <Text style={styles.programDescription}>
-            {program.description || 'Тренировочная программа'}
-          </Text>
-        </View>
-
-        <Text style={styles.arrow}>›</Text>
-      </Pressable>
-
-      <View style={styles.cardActions}>
-        <ActionButton title="Изменить" onPress={onEdit} secondary />
-        <ActionButton title="Удалить" onPress={onDelete} danger />
-      </View>
-    </View>
-  )
-}
-
-function DayCard({
-  day,
-  onOpen,
-  onEdit,
-  onDelete,
-}: {
-  day: WorkoutDay
-  onOpen: () => void
-  onEdit: () => void
-  onDelete: () => void
-}) {
-  return (
-    <View style={styles.dayCard}>
-      <Pressable onPress={onOpen} style={styles.dayMain}>
-        <View style={styles.dayNumber}>
-          <Text style={styles.dayNumberText}>
-            {day.day_order}
-          </Text>
-        </View>
-
-        <View style={styles.dayInfo}>
-          <Text style={styles.dayTitle}>{day.name}</Text>
-          <Text style={styles.dayDescription}>
-            Тренировочный день
-          </Text>
-        </View>
-
-        <Text style={styles.arrow}>›</Text>
-      </Pressable>
-
-      <View style={styles.cardActions}>
-        <ActionButton title="Изменить" onPress={onEdit} secondary />
-        <ActionButton title="Удалить" onPress={onDelete} danger />
-      </View>
-    </View>
-  )
-}
-
-function ExerciseCard({
-  exercise,
-  index,
-  onEdit,
-  onDelete,
-}: {
-  exercise: WorkoutExercise
-  index: number
-  onEdit: () => void
-  onDelete: () => void
-}) {
-  return (
-    <View style={styles.exerciseCard}>
-      <View style={styles.exerciseHeader}>
-        <View style={styles.exerciseNumber}>
-          <Text style={styles.exerciseNumberText}>
-            {index + 1}
-          </Text>
-        </View>
-
-        <View style={styles.exerciseInfo}>
-          <Text style={styles.exerciseTitle}>
-            {exercise.name}
-          </Text>
-
-          <Text style={styles.exerciseMuscle}>
-            {MUSCLE_GROUPS[exercise.muscle_group] || 'Упражнение'}
-          </Text>
-        </View>
-      </View>
-
-      <View style={styles.exerciseDivider} />
-
-      <View style={styles.exerciseParameters}>
-        <Parameter label="ПОДХОДЫ" value={String(exercise.sets)} />
-        <Parameter label="ПОВТОРЕНИЯ" value={exercise.reps} />
-        <Parameter
-          label="ВЕС"
-          value={exercise.weight != null ? `${exercise.weight} кг` : '—'}
-        />
-        <Parameter
-          label="ОТДЫХ"
-          value={
-            exercise.rest_seconds >= 60 &&
-            exercise.rest_seconds % 60 === 0
-              ? `${exercise.rest_seconds / 60} мин`
-              : `${exercise.rest_seconds} сек`
-          }
-        />
-      </View>
-
-      <View style={styles.cardActions}>
-        <ActionButton title="Изменить" onPress={onEdit} secondary />
-        <ActionButton title="Удалить" onPress={onDelete} danger />
-      </View>
-    </View>
-  )
-}
-
-function Parameter({
-  label,
-  value,
-}: {
-  label: string
-  value: string
-}) {
-  return (
-    <View style={styles.parameter}>
-      <Text style={styles.parameterLabel}>{label}</Text>
-      <Text style={styles.parameterValue}>{value}</Text>
-    </View>
-  )
-}
-
-function ActiveSessionCard({
-  session,
-  onPress,
-}: {
-  session: WorkoutHistoryItem
-  onPress: () => void
-}) {
-  return (
-    <View style={styles.activeSessionCard}>
-      <View style={styles.activeBadge}>
-        <View style={styles.activeDot} />
-
-        <Text style={styles.activeBadgeText}>
-          ТРЕНИРОВКА НЕ ЗАВЕРШЕНА
-        </Text>
-      </View>
-
-      <Text style={styles.activeSessionTitle}>
-        {session.day_name || 'Тренировка'}
-      </Text>
-
-      <Text style={styles.activeSessionDescription}>
-        {session.program_name || 'Твоя программа'}
-      </Text>
-
-      <ActionButton
-        title="ПРОДОЛЖИТЬ ТРЕНИРОВКУ"
-        onPress={onPress}
-      />
-    </View>
-  )
-}
-
-// ============================================
-// ФОРМА
-// ============================================
-
-function FormModal({
-  visible,
-  title,
-  onClose,
-  onSave,
-  saving,
-  children,
-}: {
-  visible: boolean
-  title: string
-  onClose: () => void
-  onSave: () => void
-  saving: boolean
-  children: React.ReactNode
-}) {
-  return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="slide"
-      onRequestClose={onClose}
-    >
-      <KeyboardAvoidingView
-        style={styles.keyboardAvoidingView}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <ScrollView
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={styles.modalScrollContent}
-            >
-              <Text style={styles.modalTitle}>{title}</Text>
-
-              {children}
-
-              <View style={styles.modalActions}>
-                <ActionButton
-                  title="Отмена"
-                  onPress={onClose}
-                  secondary
-                  disabled={saving}
-                />
-
-                <ActionButton
-                  title={saving ? 'Сохранение...' : 'Сохранить'}
-                  onPress={onSave}
-                  disabled={saving}
-                />
-              </View>
-            </ScrollView>
-          </View>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
-  )
-}
-
-function Field({
-  label,
-  value,
-  onChange,
-  placeholder,
-  keyboardType,
-  multiline = false,
-}: {
-  label: string
-  value: string
-  onChange: (value: string) => void
-  placeholder?: string
-  keyboardType?: 'default' | 'numeric' | 'decimal-pad'
-  multiline?: boolean
-}) {
-  return (
-    <View style={styles.fieldContainer}>
-      <Text style={styles.fieldLabel}>{label}</Text>
-
-      <TextInput
-        value={value}
-        onChangeText={onChange}
-        placeholder={placeholder}
-        placeholderTextColor="#6F687D"
-        keyboardType={keyboardType || 'default'}
-        multiline={multiline}
-        style={[
-          styles.input,
-          multiline && styles.multilineInput,
-        ]}
-      />
-    </View>
-  )
-}
-
-// ============================================
-// ОСНОВНОЙ ЭКРАН
-// ============================================
 
 export default function WorkoutsScreen() {
-  const [programs, setPrograms] = useState<WorkoutProgram[]>([])
-  const [days, setDays] = useState<WorkoutDay[]>([])
-  const [exercises, setExercises] = useState<WorkoutExercise[]>([])
+  const theme = useTheme()
+  const styles = useStyles()
+  const queryClient = useQueryClient()
 
-  const [selectedProgram, setSelectedProgram] =
-    useState<WorkoutProgram | null>(null)
+  const [selectedProgramId, setSelectedProgramId] = useState<number | null>(
+    null,
+  )
+  const [selectedDayId, setSelectedDayId] = useState<number | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
 
-  const [selectedDay, setSelectedDay] =
-    useState<WorkoutDay | null>(null)
-
-  const [activeSession, setActiveSession] =
-    useState<WorkoutHistoryItem | null>(null)
-
-  const [isLoading, setIsLoading] = useState(true)
-  const [isRefreshing, setIsRefreshing] = useState(false)
-  const [isSaving, setIsSaving] = useState(false)
-  const [isStarting, setIsStarting] = useState(false)
-
-  const [error, setError] = useState('')
-  const [activeSessionError, setActiveSessionError] = useState('')
-
-  // Форма программы.
-  const [programModal, setProgramModal] = useState(false)
+  // Формы.
+  const [programSheet, setProgramSheet] = useState(false)
   const [editingProgram, setEditingProgram] =
     useState<WorkoutProgram | null>(null)
   const [programName, setProgramName] = useState('')
   const [programDescription, setProgramDescription] = useState('')
 
-  // Форма дня.
-  const [dayModal, setDayModal] = useState(false)
+  const [daySheet, setDaySheet] = useState(false)
   const [editingDay, setEditingDay] = useState<WorkoutDay | null>(null)
   const [dayName, setDayName] = useState('')
 
-  // Форма упражнения.
-  const [exerciseModal, setExerciseModal] = useState(false)
+  const [exerciseSheet, setExerciseSheet] = useState(false)
   const [editingExercise, setEditingExercise] =
     useState<WorkoutExercise | null>(null)
-
   const [exerciseName, setExerciseName] = useState('')
+  const [exerciseMuscle, setExerciseMuscle] =
+    useState<MuscleGroup>('chest')
   const [exerciseSets, setExerciseSets] = useState('3')
   const [exerciseReps, setExerciseReps] = useState('8-12')
   const [exerciseWeight, setExerciseWeight] = useState('')
   const [exerciseRest, setExerciseRest] = useState('120')
 
-  // Загружаем программы и активную тренировку.
-  const loadPrograms = useCallback(async (refresh = false) => {
-    if (refresh) {
-      setIsRefreshing(true)
-    } else {
-      setIsLoading(true)
-    }
+  const [formError, setFormError] = useState('')
 
-    setError('')
-    setActiveSessionError('')
+  const programsQuery = useQuery({
+    queryKey: queryKeys.programs.list,
+    queryFn: getWorkoutPrograms,
+  })
 
-    try {
-      const data = await getWorkoutPrograms()
-      setPrograms(data)
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Не удалось загрузить программы.'
-      )
-    }
+  const activeQuery = useQuery({
+    queryKey: queryKeys.sessions.active,
+    queryFn: getActiveWorkoutSession,
+  })
 
-    try {
-      const active = await getActiveWorkoutSession()
-      setActiveSession(active)
-    } catch (err) {
-      setActiveSessionError(
-        err instanceof Error
-          ? err.message
-          : 'Не удалось проверить активную тренировку.'
-      )
-    }
+  const daysQuery = useQuery({
+    queryKey: queryKeys.programs.days(selectedProgramId ?? 0),
+    queryFn: () => getWorkoutDays(selectedProgramId as number),
+    enabled: selectedProgramId !== null,
+  })
 
-    setIsLoading(false)
-    setIsRefreshing(false)
-  }, [])
+  const exercisesQuery = useQuery({
+    queryKey: queryKeys.programs.exercises(selectedDayId ?? 0),
+    queryFn: () => getWorkoutExercises(selectedDayId as number),
+    enabled: selectedDayId !== null,
+  })
 
-  useFocusEffect(
-    useCallback(() => {
-      void loadPrograms()
-    }, [loadPrograms])
-  )
+  const programs = programsQuery.data ?? []
+  const days = daysQuery.data ?? []
+  const exercises = exercisesQuery.data ?? []
 
-  // ============================================
-  // ОТКРЫТИЕ ПРОГРАММЫ И ДНЯ
-  // ============================================
+  const selectedProgram =
+    programs.find((program) => program.id === selectedProgramId) ?? null
+  const selectedDay =
+    days.find((day) => day.id === selectedDayId) ?? null
+  const activeSession = activeQuery.data ?? null
 
-  async function openProgram(program: WorkoutProgram) {
-    setSelectedProgram(program)
-    setSelectedDay(null)
-    setDays([])
-    setExercises([])
-    setError('')
+  const level = selectedDay
+    ? 'exercises'
+    : selectedProgram
+      ? 'days'
+      : 'programs'
 
-    try {
-      setIsLoading(true)
-      const data = await getWorkoutDays(program.id)
-      setDays(data)
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Не удалось загрузить дни.'
-      )
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
-  async function openDay(day: WorkoutDay) {
-    setSelectedDay(day)
-    setError('')
-
-    try {
-      setIsLoading(true)
-      const data = await getWorkoutExercises(day.id)
-      setExercises(data)
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Не удалось загрузить упражнения.'
-      )
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
-  // ============================================
-  // ПРОГРАММЫ: СОЗДАНИЕ / РЕДАКТИРОВАНИЕ
-  // ============================================
-
-  function openProgramForm(program?: WorkoutProgram) {
-    setEditingProgram(program || null)
-    setProgramName(program?.name || '')
-    setProgramDescription(program?.description || '')
-    setProgramModal(true)
-    setError('')
-  }
-
-  async function saveProgram() {
-    const name = programName.trim()
-
-    if (!name) {
-      setError('Введите название программы.')
-      return
-    }
-
-    setIsSaving(true)
-    setError('')
-
-    try {
-      const payload = {
-        name,
-        description: programDescription.trim() || null,
-      }
-
-      if (editingProgram) {
-        await updateWorkoutProgram(editingProgram.id, payload)
-      } else {
-        await createWorkoutProgram(payload)
-      }
-
-      setProgramModal(false)
-      await loadPrograms(true)
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Не удалось сохранить программу.'
-      )
-    } finally {
-      setIsSaving(false)
-    }
-  }
-
-  function confirmDeleteProgram(program: WorkoutProgram) {
-    Alert.alert(
-      'Удалить программу?',
-      `Будет удалена программа «${program.name}» и её тренировочные дни.`,
-      [
-        { text: 'Отмена', style: 'cancel' },
-        {
-          text: 'Удалить',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              setIsLoading(true)
-              await deleteWorkoutProgram(program.id)
-
-              if (selectedProgram?.id === program.id) {
-                setSelectedProgram(null)
-                setSelectedDay(null)
-                setDays([])
-                setExercises([])
-              }
-
-              await loadPrograms(true)
-            } catch (err) {
-              setError(
-                err instanceof Error
-                  ? err.message
-                  : 'Не удалось удалить программу.'
-              )
-            } finally {
-              setIsLoading(false)
-            }
-          },
-        },
-      ]
-    )
-  }
-
-  // ============================================
-  // ДНИ: СОЗДАНИЕ / РЕДАКТИРОВАНИЕ
-  // ============================================
-
-  function openDayForm(day?: WorkoutDay) {
-    setEditingDay(day || null)
-    setDayName(day?.name || '')
-    setDayModal(true)
-    setError('')
-  }
-
-  async function saveDay() {
-    const name = dayName.trim()
-
-    if (!name || !selectedProgram) {
-      setError('Введите название тренировочного дня.')
-      return
-    }
-
-    setIsSaving(true)
-    setError('')
-
-    try {
-      if (editingDay) {
-        await updateWorkoutDay(editingDay.id, { name })
-      } else {
-        await createWorkoutDay(selectedProgram.id, {
-          name,
-          day_order: days.length + 1,
-        })
-      }
-
-      setDayModal(false)
-      const updatedDays = await getWorkoutDays(selectedProgram.id)
-      setDays(updatedDays)
-
-      if (selectedDay && editingDay) {
-        setSelectedDay(
-          updatedDays.find((item) => item.id === editingDay.id) || null
-        )
-      }
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Не удалось сохранить день.'
-      )
-    } finally {
-      setIsSaving(false)
-    }
-  }
-
-  function confirmDeleteDay(day: WorkoutDay) {
-    Alert.alert(
-      'Удалить тренировочный день?',
-      `Удалить «${day.name}» и все упражнения внутри?`,
-      [
-        { text: 'Отмена', style: 'cancel' },
-        {
-          text: 'Удалить',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              setIsLoading(true)
-              await deleteWorkoutDay(day.id)
-
-              const updated = await getWorkoutDays(
-                selectedProgram!.id
-              )
-
-              setDays(updated)
-
-              if (selectedDay?.id === day.id) {
-                setSelectedDay(null)
-                setExercises([])
-              }
-            } catch (err) {
-              setError(
-                err instanceof Error
-                  ? err.message
-                  : 'Не удалось удалить день.'
-              )
-            } finally {
-              setIsLoading(false)
-            }
-          },
-        },
-      ]
-    )
-  }
-
-  // ============================================
-  // УПРАЖНЕНИЯ: СОЗДАНИЕ / РЕДАКТИРОВАНИЕ
-  // ============================================
-
-  function openExerciseForm(exercise?: WorkoutExercise) {
-    setEditingExercise(exercise || null)
-    setExerciseName(exercise?.name || '')
-    setExerciseSets(String(exercise?.sets ?? 3))
-    setExerciseReps(exercise?.reps || '8-12')
-    setExerciseWeight(
-      exercise?.weight != null
-        ? String(exercise.weight)
-        : ''
-    )
-    setExerciseRest(String(exercise?.rest_seconds ?? 120))
-    setExerciseModal(true)
-    setError('')
-  }
-
-  async function saveExercise() {
-    if (!selectedDay) return
-
-    const name = exerciseName.trim()
-    const sets = Number(exerciseSets)
-    const rest = Number(exerciseRest)
-    const reps = exerciseReps.trim()
-
-    if (!name) {
-      setError('Введите название упражнения.')
-      return
-    }
-
-    if (!Number.isInteger(sets) || sets < 1 || sets > 20) {
-      setError('Количество подходов должно быть от 1 до 20.')
-      return
-    }
-
-    if (!reps) {
-      setError('Введите количество повторений.')
-      return
-    }
-
-    if (!Number.isInteger(rest) || rest < 0 || rest > 600) {
-      setError('Отдых должен быть от 0 до 600 секунд.')
-      return
-    }
-
-    const parsedWeight =
-      exerciseWeight.trim() === ''
-        ? null
-        : Number(exerciseWeight)
-
-    if (
-      parsedWeight !== null &&
-      (!Number.isFinite(parsedWeight) || parsedWeight < 0)
-    ) {
-      setError('Вес должен быть неотрицательным числом.')
-      return
-    }
-
-    const payload: ExercisePayload = {
-      name,
-      sets,
-      reps,
-      weight: parsedWeight,
-      rest_seconds: rest,
-    }
-
-    setIsSaving(true)
-    setError('')
-
-    try {
-      if (editingExercise) {
-        await updateWorkoutExercise(
-          editingExercise.id,
-          payload
-        )
-      } else {
-        await createWorkoutExercise(
-          selectedDay.id,
-          payload
-        )
-      }
-
-      setExerciseModal(false)
-      const updated = await getWorkoutExercises(selectedDay.id)
-      setExercises(updated)
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Не удалось сохранить упражнение.'
-      )
-    } finally {
-      setIsSaving(false)
-    }
-  }
-
-  function confirmDeleteExercise(exercise: WorkoutExercise) {
-    Alert.alert(
-      'Удалить упражнение?',
-      `Удалить «${exercise.name}» из программы? История выполненных тренировок сохраняется.`,
-      [
-        { text: 'Отмена', style: 'cancel' },
-        {
-          text: 'Удалить',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              setIsLoading(true)
-              await deleteWorkoutExercise(exercise.id)
-
-              const updated = await getWorkoutExercises(
-                selectedDay!.id
-              )
-
-              setExercises(updated)
-            } catch (err) {
-              setError(
-                err instanceof Error
-                  ? err.message
-                  : 'Не удалось удалить упражнение.'
-              )
-            } finally {
-              setIsLoading(false)
-            }
-          },
-        },
-      ]
-    )
-  }
-
-  // ============================================
-  // ЗАПУСК / ВОЗОБНОВЛЕНИЕ ТРЕНИРОВКИ
-  // ============================================
-
-  async function handleStartWorkout() {
-    if (!selectedProgram || !selectedDay || isStarting) {
-      return
-    }
-
-    try {
-      setIsStarting(true)
-      setError('')
-
-      const result = await startWorkoutSession(
-        selectedProgram.id,
-        selectedDay.id
-      )
-
-      router.push({
-        pathname: '/active-workout',
-        params: {
-          sessionId: String(result.session_id),
-        },
-      })
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Не удалось запустить тренировку.'
-      )
-
-      try {
-        const active = await getActiveWorkoutSession()
-        setActiveSession(active)
-      } catch {
-        // Основная ошибка уже отображается.
-      }
-    } finally {
-      setIsStarting(false)
-    }
-  }
-
-  function resumeWorkout(session: WorkoutHistoryItem) {
-    router.push({
-      pathname: '/active-workout',
-      params: {
-        sessionId: String(session.id),
-      },
-    })
-  }
-
-  // ============================================
-  // НАВИГАЦИЯ
-  // ============================================
-
-  function goBack() {
-    setError('')
-
-    if (selectedDay) {
-      setSelectedDay(null)
-      setExercises([])
-      return
-    }
-
-    if (selectedProgram) {
-      setSelectedProgram(null)
-      setDays([])
-      return
-    }
-  }
-
-  async function refreshCurrent() {
-    if (selectedDay) {
-      await openDay(selectedDay)
-    } else if (selectedProgram) {
-      await openProgram(selectedProgram)
-    } else {
-      await loadPrograms(true)
-    }
-  }
-
-  const pageTitle = selectedDay
+  const title = selectedDay
     ? selectedDay.name
     : selectedProgram
       ? selectedProgram.name
       : 'Тренировки'
 
-  const pageSubtitle = selectedDay
-    ? 'Упражнения и параметры выполнения'
+  const subtitle = selectedDay
+    ? 'Упражнения и план выполнения'
     : selectedProgram
       ? 'Выбери тренировочный день'
       : 'Твои программы и тренировочный процесс'
 
-  // ============================================
-  // ИНТЕРФЕЙС
-  // ============================================
+  const saveProgramMutation = useMutation({
+    mutationFn: async () => {
+      const name = programName.trim()
+
+      if (!name) {
+        throw new Error('Введи название программы.')
+      }
+
+      const payload = {
+        name,
+        description: programDescription.trim() || null,
+      }
+
+      return editingProgram
+        ? updateWorkoutProgram(editingProgram.id, payload)
+        : createWorkoutProgram(payload)
+    },
+    onSuccess: async () => {
+      setProgramSheet(false)
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.programs.list,
+      })
+    },
+    onError: (error) => {
+      setFormError(
+        error instanceof Error
+          ? error.message
+          : 'Не удалось сохранить программу.',
+      )
+    },
+  })
+
+  const deleteProgramMutation = useMutation({
+    mutationFn: (programId: number) => deleteWorkoutProgram(programId),
+    onSuccess: async (_result, programId) => {
+      if (selectedProgramId === programId) {
+        setSelectedProgramId(null)
+        setSelectedDayId(null)
+      }
+
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.programs.list,
+      })
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.calendar.all,
+      })
+    },
+    onError: (error) => {
+      Alert.alert(
+        'Не удалось удалить программу',
+        error instanceof Error ? error.message : 'Попробуй ещё раз.',
+      )
+    },
+  })
+
+  const saveDayMutation = useMutation({
+    mutationFn: async () => {
+      const name = dayName.trim()
+
+      if (!name) {
+        throw new Error('Введи название тренировочного дня.')
+      }
+
+      if (!selectedProgramId) {
+        throw new Error('Сначала выбери программу.')
+      }
+
+      return editingDay
+        ? updateWorkoutDay(editingDay.id, { name })
+        : createWorkoutDay(selectedProgramId, {
+            name,
+            day_order: days.length + 1,
+          })
+    },
+    onSuccess: async (day) => {
+      setDaySheet(false)
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.programs.days(selectedProgramId ?? 0),
+      })
+
+      if (editingDay && selectedDayId === editingDay.id) {
+        setSelectedDayId(day.id)
+      }
+    },
+    onError: (error) => {
+      setFormError(
+        error instanceof Error
+          ? error.message
+          : 'Не удалось сохранить день.',
+      )
+    },
+  })
+
+  const deleteDayMutation = useMutation({
+    mutationFn: (dayId: number) => deleteWorkoutDay(dayId),
+    onSuccess: async (_result, dayId) => {
+      if (selectedDayId === dayId) {
+        setSelectedDayId(null)
+      }
+
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.programs.days(selectedProgramId ?? 0),
+      })
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.calendar.all,
+      })
+    },
+    onError: (error) => {
+      Alert.alert(
+        'Не удалось удалить день',
+        error instanceof Error ? error.message : 'Попробуй ещё раз.',
+      )
+    },
+  })
+
+  const saveExerciseMutation = useMutation({
+    mutationFn: async () => {
+      const name = exerciseName.trim()
+      const reps = exerciseReps.trim()
+      const sets = Number(exerciseSets)
+      const rest = Number(exerciseRest)
+      const weight = parseOptionalNumber(exerciseWeight)
+
+      if (!name) {
+        throw new Error('Введи название упражнения.')
+      }
+
+      if (!Number.isInteger(sets) || sets < 1 || sets > 20) {
+        throw new Error('Подходов должно быть от 1 до 20.')
+      }
+
+      if (!reps) {
+        throw new Error('Укажи количество повторений.')
+      }
+
+      if (!Number.isInteger(rest) || rest < 0 || rest > 600) {
+        throw new Error('Отдых должен быть от 0 до 600 секунд.')
+      }
+
+      if (weight !== null && weight < 0) {
+        throw new Error('Вес не может быть отрицательным.')
+      }
+
+      if (!selectedDayId) {
+        throw new Error('Сначала выбери тренировочный день.')
+      }
+
+      const payload: ExercisePayload = {
+        name,
+        muscle_group: exerciseMuscle,
+        sets,
+        reps,
+        weight,
+        rest_seconds: rest,
+      }
+
+      return editingExercise
+        ? updateWorkoutExercise(editingExercise.id, payload)
+        : createWorkoutExercise(selectedDayId, payload)
+    },
+    onSuccess: async () => {
+      setExerciseSheet(false)
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.programs.exercises(selectedDayId ?? 0),
+      })
+    },
+    onError: (error) => {
+      setFormError(
+        error instanceof Error
+          ? error.message
+          : 'Не удалось сохранить упражнение.',
+      )
+    },
+  })
+
+  const deleteExerciseMutation = useMutation({
+    mutationFn: (exerciseId: number) => deleteWorkoutExercise(exerciseId),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.programs.exercises(selectedDayId ?? 0),
+      })
+    },
+    onError: (error) => {
+      Alert.alert(
+        'Не удалось удалить упражнение',
+        error instanceof Error ? error.message : 'Попробуй ещё раз.',
+      )
+    },
+  })
+
+  const startMutation = useMutation({
+    mutationFn: () => {
+      if (!selectedProgramId || !selectedDayId) {
+        throw new Error('Выбери программу и день.')
+      }
+
+      return startWorkoutSession(selectedProgramId, selectedDayId)
+    },
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.sessions.active })
+      router.push({
+        pathname: '/active-workout',
+        params: { sessionId: String(result.session_id) },
+      })
+    },
+    onError: (error) => {
+      Alert.alert(
+        'Не удалось начать тренировку',
+        error instanceof Error ? error.message : 'Попробуй ещё раз.',
+      )
+      queryClient.invalidateQueries({ queryKey: queryKeys.sessions.active })
+    },
+  })
+
+  function openProgramForm(program?: WorkoutProgram) {
+    setEditingProgram(program ?? null)
+    setProgramName(program?.name ?? '')
+    setProgramDescription(program?.description ?? '')
+    setFormError('')
+    setProgramSheet(true)
+  }
+
+  function openDayForm(day?: WorkoutDay) {
+    setEditingDay(day ?? null)
+    setDayName(day?.name ?? '')
+    setFormError('')
+    setDaySheet(true)
+  }
+
+  function openExerciseForm(exercise?: WorkoutExercise) {
+    setEditingExercise(exercise ?? null)
+    setExerciseName(exercise?.name ?? '')
+    setExerciseMuscle(exercise?.muscle_group ?? 'chest')
+    setExerciseSets(String(exercise?.sets ?? 3))
+    setExerciseReps(exercise?.reps ?? '8-12')
+    setExerciseWeight(
+      exercise?.weight != null ? String(exercise.weight) : '',
+    )
+    setExerciseRest(String(exercise?.rest_seconds ?? 120))
+    setFormError('')
+    setExerciseSheet(true)
+  }
+
+  function confirmDeleteProgram(program: WorkoutProgram) {
+    Alert.alert(
+      'Удалить программу?',
+      `«${program.name}» и её тренировочные дни будут удалены.`,
+      [
+        { text: 'Отмена', style: 'cancel' },
+        {
+          text: 'Удалить',
+          style: 'destructive',
+          onPress: () => deleteProgramMutation.mutate(program.id),
+        },
+      ],
+    )
+  }
+
+  function confirmDeleteDay(day: WorkoutDay) {
+    Alert.alert(
+      'Удалить тренировочный день?',
+      `«${day.name}» и все упражнения внутри будут удалены.`,
+      [
+        { text: 'Отмена', style: 'cancel' },
+        {
+          text: 'Удалить',
+          style: 'destructive',
+          onPress: () => deleteDayMutation.mutate(day.id),
+        },
+      ],
+    )
+  }
+
+  function confirmDeleteExercise(exercise: WorkoutExercise) {
+    Alert.alert(
+      'Удалить упражнение?',
+      `«${exercise.name}» больше не будет в этом дне. История тренировок сохранится.`,
+      [
+        { text: 'Отмена', style: 'cancel' },
+        {
+          text: 'Удалить',
+          style: 'destructive',
+          onPress: () => deleteExerciseMutation.mutate(exercise.id),
+        },
+      ],
+    )
+  }
+
+  function goBack() {
+    if (selectedDayId !== null) {
+      setSelectedDayId(null)
+      return
+    }
+
+    if (selectedProgramId !== null) {
+      setSelectedProgramId(null)
+      setSelectedDayId(null)
+    }
+  }
+
+  async function handleRefresh() {
+    setRefreshing(true)
+
+    try {
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.programs.list,
+      })
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.sessions.active,
+      })
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
+  const currentQuery = selectedDayId
+    ? exercisesQuery
+    : selectedProgramId
+      ? daysQuery
+      : programsQuery
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={isRefreshing}
-            onRefresh={refreshCurrent}
-            tintColor={COLORS.purple}
-          />
-        }
-      >
-        <Text style={styles.tag}>COACH • TRAINING</Text>
-
-        <View style={styles.header}>
-          <Text style={styles.title}>{pageTitle}</Text>
-          <Text style={styles.subtitle}>{pageSubtitle}</Text>
+    <Screen
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={handleRefresh}
+          tintColor={theme.colors.accent}
+          colors={[theme.colors.accent]}
+        />
+      }
+    >
+      <View style={styles.header}>
+        <View style={styles.flex}>
+          <AppText variant="overline" tone="accent">
+            COACH • TRAINING
+          </AppText>
+          <AppText variant="display">{title}</AppText>
+          <AppText variant="caption" tone="muted">
+            {subtitle}
+          </AppText>
         </View>
 
-        {/* Активная тренировка */}
-        {activeSession && !selectedProgram && (
-          <ActiveSessionCard
-            session={activeSession}
-            onPress={() => resumeWorkout(activeSession)}
+        {level === 'programs' ? (
+          <IconButton
+            icon="add"
+            variant="soft"
+            onPress={() => openProgramForm()}
+            accessibilityLabel="Создать программу"
+          />
+        ) : (
+          <IconButton
+            icon="arrow-back"
+            variant="soft"
+            onPress={goBack}
+            accessibilityLabel="Назад"
           />
         )}
+      </View>
 
-        {!!activeSessionError && (
-          <View style={styles.warningCard}>
-            <Text style={styles.warningText}>
-              {activeSessionError}
-            </Text>
+      {level === 'programs' && activeSession ? (
+        <Card variant="accent" style={styles.activeCard}>
+          <View style={styles.activeTop}>
+            <Badge label="Тренировка в процессе" tone="warning" />
+            <Ionicons
+              name="pulse"
+              size={18}
+              color={theme.colors.warning}
+            />
           </View>
-        )}
 
-        {/* Навигация назад */}
-        {(selectedProgram || selectedDay) && (
-          <Pressable
-            onPress={goBack}
-            style={styles.backButton}
-          >
-            <Text style={styles.backButtonText}>
-              ‹  Назад
-            </Text>
-          </Pressable>
-        )}
-
-        {/* Ошибка */}
-        {!!error && (
-          <View style={styles.errorCard}>
-            <Text style={styles.errorText}>{error}</Text>
+          <View>
+            <AppText variant="heading">
+              {activeSession.day_name ?? 'Тренировка'}
+            </AppText>
+            <AppText variant="caption" tone="secondary">
+              {activeSession.program_name ?? 'Твоя программа'}
+            </AppText>
           </View>
-        )}
 
-        {/* Загрузка */}
-        {isLoading && (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator
-              size="large"
-              color={COLORS.purple}
+          <Button
+            label="Продолжить тренировку"
+            icon="play"
+            fullWidth
+            onPress={() =>
+              router.push({
+                pathname: '/active-workout',
+                params: { sessionId: String(activeSession.id) },
+              })
+            }
+          />
+        </Card>
+      ) : null}
+
+      {level === 'programs' ? (
+        <View style={styles.section}>
+          <SectionHeader
+            title="Мои программы"
+            subtitle={`${programs.length} ${
+              programs.length === 1 ? 'программа' : 'программ'
+            }`}
+            actionLabel="Создать"
+            onActionPress={() => openProgramForm()}
+          />
+
+          {programsQuery.isPending ? (
+            <Card>
+              <LoadingState compact title="Загружаем программы…" />
+            </Card>
+          ) : programsQuery.isError ? (
+            <Card>
+              <ErrorState
+                compact
+                title="Программы недоступны"
+                description={programsQuery.error?.message}
+                onRetry={() => programsQuery.refetch()}
+              />
+            </Card>
+          ) : programs.length === 0 ? (
+            <Card>
+              <EmptyState
+                icon="layers-outline"
+                title="Пока нет программ"
+                description="Создай первую программу и добавь тренировочные дни."
+                actionLabel="Создать программу"
+                onAction={() => openProgramForm()}
+              />
+            </Card>
+          ) : (
+            <Card padding="sm">
+              {programs.map((program, index) => (
+                <View key={program.id}>
+                  {index > 0 ? <Divider /> : null}
+
+                  <ListRow
+                    icon="layers-outline"
+                    title={program.name}
+                    subtitle={
+                      program.description || 'Тренировочная программа'
+                    }
+                    onPress={() => {
+                      setSelectedProgramId(program.id)
+                      setSelectedDayId(null)
+                    }}
+                    right={
+                      <View style={styles.rowActions}>
+                        <IconButton
+                          icon="create-outline"
+                          size="sm"
+                          variant="ghost"
+                          onPress={() => openProgramForm(program)}
+                          accessibilityLabel="Изменить программу"
+                        />
+                        <IconButton
+                          icon="trash-outline"
+                          size="sm"
+                          variant="ghost"
+                          onPress={() => confirmDeleteProgram(program)}
+                          accessibilityLabel="Удалить программу"
+                        />
+                      </View>
+                    }
+                  />
+                </View>
+              ))}
+            </Card>
+          )}
+        </View>
+      ) : null}
+
+      {level === 'days' && selectedProgram ? (
+        <>
+          <Card variant="outline" style={styles.infoCard}>
+            <AppText variant="bodyStrong">
+              {selectedProgram.name}
+            </AppText>
+            <AppText variant="caption" tone="muted">
+              {selectedProgram.description ||
+                'Тренировочная программа Coach'}
+            </AppText>
+          </Card>
+
+          <View style={styles.section}>
+            <SectionHeader
+              title="Тренировочные дни"
+              subtitle={`${days.length} в программе`}
+              actionLabel="Добавить"
+              onActionPress={() => openDayForm()}
             />
 
-            <Text style={styles.loadingText}>
-              Загружаем тренировки...
-            </Text>
-          </View>
-        )}
-
-        {/* ====================================
-            ПРОГРАММЫ
-        ==================================== */}
-
-        {!isLoading && !selectedProgram && (
-          <View>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>
-                Мои программы
-              </Text>
-
-              <Pressable
-                onPress={() => openProgramForm()}
-                style={styles.addButton}
-              >
-                <Text style={styles.addButtonText}>
-                  + Создать
-                </Text>
-              </Pressable>
-            </View>
-
-            {programs.length === 0 ? (
-              <View style={styles.emptyCard}>
-                <Text style={styles.emptyIcon}>▤</Text>
-
-                <Text style={styles.emptyTitle}>
-                  Пока нет программ
-                </Text>
-
-                <Text style={styles.emptyDescription}>
-                  Создай первую тренировочную программу прямо здесь.
-                </Text>
-
-                <ActionButton
-                  title="+ Создать программу"
-                  onPress={() => openProgramForm()}
+            {daysQuery.isPending ? (
+              <Card>
+                <LoadingState compact title="Загружаем дни…" />
+              </Card>
+            ) : daysQuery.isError ? (
+              <Card>
+                <ErrorState
+                  compact
+                  title="Дни недоступны"
+                  description={daysQuery.error?.message}
+                  onRetry={() => daysQuery.refetch()}
                 />
-              </View>
+              </Card>
+            ) : days.length === 0 ? (
+              <Card>
+                <EmptyState
+                  icon="calendar-outline"
+                  title="Пока нет дней"
+                  description="Добавь первый тренировочный день в программу."
+                  actionLabel="Добавить день"
+                  onAction={() => openDayForm()}
+                />
+              </Card>
             ) : (
-              programs.map((program) => (
-                <ProgramCard
-                  key={program.id}
-                  program={program}
-                  onOpen={() => openProgram(program)}
-                  onEdit={() => openProgramForm(program)}
-                  onDelete={() => confirmDeleteProgram(program)}
-                />
-              ))
+              <Card padding="sm">
+                {days.map((day, index) => (
+                  <View key={day.id}>
+                    {index > 0 ? <Divider /> : null}
+
+                    <ListRow
+                      icon="calendar-outline"
+                      title={day.name}
+                      subtitle={`День ${day.day_order}`}
+                      onPress={() => setSelectedDayId(day.id)}
+                      right={
+                        <View style={styles.rowActions}>
+                          <IconButton
+                            icon="create-outline"
+                            size="sm"
+                            variant="ghost"
+                            onPress={() => openDayForm(day)}
+                            accessibilityLabel="Изменить день"
+                          />
+                          <IconButton
+                            icon="trash-outline"
+                            size="sm"
+                            variant="ghost"
+                            onPress={() => confirmDeleteDay(day)}
+                            accessibilityLabel="Удалить день"
+                          />
+                        </View>
+                      }
+                    />
+                  </View>
+                ))}
+              </Card>
             )}
           </View>
-        )}
+        </>
+      ) : null}
 
-        {/* ====================================
-            ДНИ
-        ==================================== */}
+      {level === 'exercises' && selectedDay ? (
+        <>
+          <Card variant="outline" style={styles.infoCard}>
+            <AppText variant="bodyStrong">{selectedDay.name}</AppText>
+            <AppText variant="caption" tone="muted">
+              Упражнения и план выполнения
+            </AppText>
+          </Card>
 
-        {!isLoading && selectedProgram && !selectedDay && (
-          <View>
-            <View style={styles.infoCard}>
-              <Text style={styles.infoTitle}>
-                {selectedProgram.name}
-              </Text>
+          <View style={styles.section}>
+            <SectionHeader
+              title="Упражнения"
+              subtitle={`${exercises.length} в дне`}
+              actionLabel="Добавить"
+              onActionPress={() => openExerciseForm()}
+            />
 
-              {!!selectedProgram.description && (
-                <Text style={styles.infoDescription}>
-                  {selectedProgram.description}
-                </Text>
-              )}
-            </View>
-
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>
-                Тренировочные дни
-              </Text>
-
-              <Pressable
-                onPress={() => openDayForm()}
-                style={styles.addButton}
-              >
-                <Text style={styles.addButtonText}>
-                  + Добавить
-                </Text>
-              </Pressable>
-            </View>
-
-            {days.length === 0 ? (
-              <View style={styles.emptyCard}>
-                <Text style={styles.emptyIcon}>◷</Text>
-
-                <Text style={styles.emptyTitle}>
-                  Пока нет тренировочных дней
-                </Text>
-
-                <Text style={styles.emptyDescription}>
-                  Добавь первый день в свою программу.
-                </Text>
-
-                <ActionButton
-                  title="+ Добавить день"
-                  onPress={() => openDayForm()}
+            {exercisesQuery.isPending ? (
+              <Card>
+                <LoadingState compact title="Загружаем упражнения…" />
+              </Card>
+            ) : exercisesQuery.isError ? (
+              <Card>
+                <ErrorState
+                  compact
+                  title="Упражнения недоступны"
+                  description={exercisesQuery.error?.message}
+                  onRetry={() => exercisesQuery.refetch()}
                 />
-              </View>
-            ) : (
-              days.map((day) => (
-                <DayCard
-                  key={day.id}
-                  day={day}
-                  onOpen={() => openDay(day)}
-                  onEdit={() => openDayForm(day)}
-                  onDelete={() => confirmDeleteDay(day)}
+              </Card>
+            ) : exercises.length === 0 ? (
+              <Card>
+                <EmptyState
+                  icon="barbell-outline"
+                  title="Упражнений пока нет"
+                  description="Добавь упражнения, чтобы начать тренировку."
+                  actionLabel="Добавить упражнение"
+                  onAction={() => openExerciseForm()}
                 />
-              ))
-            )}
-          </View>
-        )}
-
-        {/* ====================================
-            УПРАЖНЕНИЯ
-        ==================================== */}
-
-        {!isLoading && selectedDay && (
-          <View>
-            <View style={styles.infoCard}>
-              <Text style={styles.infoTitle}>
-                {selectedDay.name}
-              </Text>
-
-              <Text style={styles.infoDescription}>
-                Упражнения и план выполнения.
-              </Text>
-            </View>
-
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>
-                Упражнения
-              </Text>
-
-              <Pressable
-                onPress={() => openExerciseForm()}
-                style={styles.addButton}
-              >
-                <Text style={styles.addButtonText}>
-                  + Добавить
-                </Text>
-              </Pressable>
-            </View>
-
-            {exercises.length === 0 ? (
-              <View style={styles.emptyCard}>
-                <Text style={styles.emptyIcon}>✦</Text>
-
-                <Text style={styles.emptyTitle}>
-                  Упражнений пока нет
-                </Text>
-
-                <Text style={styles.emptyDescription}>
-                  Добавь упражнения в этот день.
-                </Text>
-
-                <ActionButton
-                  title="+ Добавить упражнение"
-                  onPress={() => openExerciseForm()}
-                />
-              </View>
+              </Card>
             ) : (
               <>
                 {exercises.map((exercise, index) => (
-                  <ExerciseCard
-                    key={exercise.id}
-                    exercise={exercise}
-                    index={index}
-                    onEdit={() => openExerciseForm(exercise)}
-                    onDelete={() =>
-                      confirmDeleteExercise(exercise)
-                    }
-                  />
+                  <Card key={exercise.id} style={styles.exerciseCard}>
+                    <View style={styles.exerciseHeader}>
+                      <View
+                        style={[
+                          styles.exerciseNumber,
+                          { backgroundColor: theme.colors.accentSoft },
+                        ]}
+                      >
+                        <AppText variant="bodyStrong" tone="accent">
+                          {index + 1}
+                        </AppText>
+                      </View>
+
+                      <View style={styles.flex}>
+                        <AppText variant="bodyStrong">
+                          {exercise.name}
+                        </AppText>
+                        <AppText variant="caption" tone="muted">
+                          {MUSCLE_LABELS[exercise.muscle_group] ??
+                            'Упражнение'}
+                        </AppText>
+                      </View>
+
+                      <View style={styles.rowActions}>
+                        <IconButton
+                          icon="create-outline"
+                          size="sm"
+                          variant="ghost"
+                          onPress={() => openExerciseForm(exercise)}
+                          accessibilityLabel="Изменить упражнение"
+                        />
+                        <IconButton
+                          icon="trash-outline"
+                          size="sm"
+                          variant="ghost"
+                          onPress={() => confirmDeleteExercise(exercise)}
+                          accessibilityLabel="Удалить упражнение"
+                        />
+                      </View>
+                    </View>
+
+                    <Divider />
+
+                    <View style={styles.parameters}>
+                      {[
+                        {
+                          label: 'ПОДХОДЫ',
+                          value: String(exercise.sets),
+                        },
+                        { label: 'ПОВТОРЫ', value: exercise.reps },
+                        {
+                          label: 'ВЕС',
+                          value:
+                            exercise.weight != null
+                              ? `${exercise.weight} кг`
+                              : '—',
+                        },
+                        {
+                          label: 'ОТДЫХ',
+                          value: formatRest(exercise.rest_seconds),
+                        },
+                      ].map((item) => (
+                        <View key={item.label} style={styles.parameter}>
+                          <AppText variant="overline" tone="muted">
+                            {item.label}
+                          </AppText>
+                          <AppText variant="bodyStrong">
+                            {item.value}
+                          </AppText>
+                        </View>
+                      ))}
+                    </View>
+                  </Card>
                 ))}
 
-                <View style={styles.startWorkoutCard}>
-                  <Text style={styles.startWorkoutTitle}>
-                    Готов к тренировке?
-                  </Text>
+                <Card variant="accent" style={styles.startCard}>
+                  <View style={styles.startTop}>
+                    <View
+                      style={[
+                        styles.startIcon,
+                        { backgroundColor: theme.colors.accentSoft },
+                      ]}
+                    >
+                      <Ionicons
+                        name="flash-outline"
+                        size={20}
+                        color={theme.colors.accent}
+                      />
+                    </View>
 
-                  <Text style={styles.startWorkoutDescription}>
-                    Начни занятие, записывай результаты подходов
-                    и следи за временем отдыха.
-                  </Text>
+                    <View style={styles.flex}>
+                      <AppText variant="heading">Готов к работе?</AppText>
+                      <AppText variant="caption" tone="secondary">
+                        Записывай подходы и следи за отдыхом.
+                      </AppText>
+                    </View>
+                  </View>
 
-                  <Pressable
-                    style={[
-                      styles.startButton,
-                      isStarting && styles.disabledButton,
-                    ]}
-                    onPress={handleStartWorkout}
-                    disabled={isStarting}
-                  >
-                    {isStarting ? (
-                      <ActivityIndicator color="#FFFFFF" />
-                    ) : (
-                      <Text style={styles.startButtonText}>
-                        ▶  НАЧАТЬ ТРЕНИРОВКУ
-                      </Text>
-                    )}
-                  </Pressable>
-                </View>
+                  <Button
+                    label="Начать тренировку"
+                    icon="play"
+                    size="lg"
+                    fullWidth
+                    loading={startMutation.isPending}
+                    onPress={() => startMutation.mutate()}
+                  />
+                </Card>
               </>
             )}
           </View>
-        )}
+        </>
+      ) : null}
 
-        {!isLoading && (
-          <View style={styles.footer}>
-            <Text style={styles.footerBrand}>COACH</Text>
-            <Text style={styles.footerDescription}>
-              BUILD YOUR BEST SELF
-            </Text>
-          </View>
-        )}
-      </ScrollView>
+      {currentQuery.isFetching && !currentQuery.isPending ? (
+        <AppText variant="caption" tone="muted" align="center">
+          Обновляем данные…
+        </AppText>
+      ) : null}
 
-      {/* ====================================
-          ФОРМА ПРОГРАММЫ
-      ==================================== */}
+      <View style={styles.footer}>
+        <AppText variant="overline" tone="accent">
+          COACH
+        </AppText>
+        <AppText variant="caption" tone="muted">
+          BUILD YOUR BEST SELF
+        </AppText>
+      </View>
 
-      <FormModal
-        visible={programModal}
-        title={
-          editingProgram
-            ? 'Редактировать программу'
-            : 'Новая программа'
+      {/* Программа */}
+      <Sheet
+        visible={programSheet}
+        onClose={() => setProgramSheet(false)}
+        title={editingProgram ? 'Изменить программу' : 'Новая программа'}
+        subtitle="Название и короткое описание"
+        footer={
+          <Button
+            label="Сохранить"
+            fullWidth
+            loading={saveProgramMutation.isPending}
+            onPress={() => {
+              setFormError('')
+              saveProgramMutation.mutate()
+            }}
+          />
         }
-        onClose={() => setProgramModal(false)}
-        onSave={saveProgram}
-        saving={isSaving}
       >
-        <Field
-          label="Название программы"
+        <TextField
+          label="Название"
           value={programName}
-          onChange={setProgramName}
+          onChangeText={setProgramName}
           placeholder="Например: Upper / Lower"
+          maxLength={80}
         />
 
-        <Field
+        <TextField
           label="Описание"
           value={programDescription}
-          onChange={setProgramDescription}
-          placeholder="Описание программы"
+          onChangeText={setProgramDescription}
+          placeholder="Кратко о программе"
           multiline
+          maxLength={300}
         />
-      </FormModal>
 
-      {/* ====================================
-          ФОРМА ДНЯ
-      ==================================== */}
+        {formError ? (
+          <AppText variant="caption" tone="danger">
+            {formError}
+          </AppText>
+        ) : null}
+      </Sheet>
 
-      <FormModal
-        visible={dayModal}
-        title={editingDay ? 'Редактировать день' : 'Новый день'}
-        onClose={() => setDayModal(false)}
-        onSave={saveDay}
-        saving={isSaving}
+      {/* День */}
+      <Sheet
+        visible={daySheet}
+        onClose={() => setDaySheet(false)}
+        title={editingDay ? 'Изменить день' : 'Новый день'}
+        subtitle={selectedProgram?.name}
+        footer={
+          <Button
+            label="Сохранить"
+            fullWidth
+            loading={saveDayMutation.isPending}
+            onPress={() => {
+              setFormError('')
+              saveDayMutation.mutate()
+            }}
+          />
+        }
       >
-        <Field
+        <TextField
           label="Название дня"
           value={dayName}
-          onChange={setDayName}
-          placeholder="Например: Грудь и спина"
+          onChangeText={setDayName}
+          placeholder="Например: Грудь и трицепс"
+          maxLength={80}
         />
-      </FormModal>
 
-      {/* ====================================
-          ФОРМА УПРАЖНЕНИЯ
-      ==================================== */}
+        {formError ? (
+          <AppText variant="caption" tone="danger">
+            {formError}
+          </AppText>
+        ) : null}
+      </Sheet>
 
-      <FormModal
-        visible={exerciseModal}
+      {/* Упражнение */}
+      <Sheet
+        visible={exerciseSheet}
+        onClose={() => setExerciseSheet(false)}
         title={
-          editingExercise
-            ? 'Редактировать упражнение'
-            : 'Новое упражнение'
+          editingExercise ? 'Изменить упражнение' : 'Новое упражнение'
         }
-        onClose={() => setExerciseModal(false)}
-        onSave={saveExercise}
-        saving={isSaving}
+        subtitle={selectedDay?.name}
+        footer={
+          <Button
+            label="Сохранить"
+            fullWidth
+            loading={saveExerciseMutation.isPending}
+            onPress={() => {
+              setFormError('')
+              saveExerciseMutation.mutate()
+            }}
+          />
+        }
       >
-        <Field
-          label="Название упражнения"
+        <TextField
+          label="Название"
           value={exerciseName}
-          onChange={setExerciseName}
+          onChangeText={setExerciseName}
           placeholder="Например: Жим лёжа"
+          maxLength={100}
         />
 
-        <Field
-          label="Количество подходов"
-          value={exerciseSets}
-          onChange={setExerciseSets}
-          keyboardType="numeric"
-          placeholder="3"
-        />
+        <View style={styles.fieldBlock}>
+          <AppText variant="overline" tone="secondary">
+            ГРУППА МЫШЦ
+          </AppText>
 
-        <Field
-          label="Повторения"
-          value={exerciseReps}
-          onChange={setExerciseReps}
-          placeholder="8-12"
-        />
+          <View style={styles.chips}>
+            {MUSCLE_GROUPS.map((option) => {
+              const selected = exerciseMuscle === option.value
 
-        <Field
-          label="Рабочий вес (кг)"
-          value={exerciseWeight}
-          onChange={setExerciseWeight}
-          keyboardType="decimal-pad"
-          placeholder="Необязательно"
-        />
+              return (
+                <Pressable
+                  key={option.value}
+                  onPress={() => setExerciseMuscle(option.value)}
+                  style={[
+                    styles.chip,
+                    {
+                      backgroundColor: selected
+                        ? theme.colors.accentSoft
+                        : theme.colors.input,
+                      borderColor: selected
+                        ? theme.colors.accent
+                        : theme.colors.border,
+                      borderRadius: theme.radii.pill,
+                    },
+                  ]}
+                >
+                  <AppText
+                    variant="label"
+                    tone={selected ? 'accent' : 'secondary'}
+                  >
+                    {option.label}
+                  </AppText>
+                </Pressable>
+              )
+            })}
+          </View>
+        </View>
 
-        <Field
-          label="Отдых (секунды)"
-          value={exerciseRest}
-          onChange={setExerciseRest}
-          keyboardType="numeric"
-          placeholder="120"
-        />
-      </FormModal>
-    </SafeAreaView>
+        <View style={styles.formGrid}>
+          <View style={styles.flex}>
+            <TextField
+              label="Подходы"
+              value={exerciseSets}
+              onChangeText={setExerciseSets}
+              keyboardType="number-pad"
+              placeholder="3"
+              maxLength={2}
+            />
+          </View>
+
+          <View style={styles.flex}>
+            <TextField
+              label="Повторения"
+              value={exerciseReps}
+              onChangeText={setExerciseReps}
+              placeholder="8-12"
+              maxLength={12}
+            />
+          </View>
+        </View>
+
+        <View style={styles.formGrid}>
+          <View style={styles.flex}>
+            <TextField
+              label="Вес, кг"
+              value={exerciseWeight}
+              onChangeText={setExerciseWeight}
+              keyboardType="decimal-pad"
+              placeholder="Необязательно"
+              maxLength={7}
+            />
+          </View>
+
+          <View style={styles.flex}>
+            <TextField
+              label="Отдых, сек"
+              value={exerciseRest}
+              onChangeText={setExerciseRest}
+              keyboardType="number-pad"
+              placeholder="120"
+              maxLength={3}
+            />
+          </View>
+        </View>
+
+        {formError ? (
+          <AppText variant="caption" tone="danger">
+            {formError}
+          </AppText>
+        ) : null}
+      </Sheet>
+    </Screen>
   )
 }
 
-// ============================================
-// СТИЛИ
-// ============================================
-
-const styles = StyleSheet.create({
-  container: {
+const useStyles = makeStyles((theme) => ({
+  flex: {
     flex: 1,
-    backgroundColor: COLORS.background,
   },
-
-  content: {
-    padding: 20,
-    paddingBottom: 40,
-  },
-
-  tag: {
-    color: COLORS.purple,
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1.5,
-    marginTop: 12,
-  },
-
   header: {
-    marginTop: 10,
-    marginBottom: 22,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: theme.spacing.md,
+    marginBottom: theme.spacing.xl,
   },
-
-  title: {
-    color: COLORS.text,
-    fontSize: 30,
-    fontWeight: '900',
+  section: {
+    gap: theme.spacing.md,
+    marginBottom: theme.spacing.xl,
   },
-
-  subtitle: {
-    color: COLORS.secondary,
-    fontSize: 12,
-    lineHeight: 19,
-    marginTop: 7,
+  rowActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
   },
-
-  sectionHeader: {
+  activeCard: {
+    gap: theme.spacing.md,
+    marginBottom: theme.spacing.xl,
+  },
+  activeTop: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 15,
-    marginTop: 10,
-    gap: 10,
   },
-
-  sectionTitle: {
-    color: COLORS.text,
-    fontSize: 18,
-    fontWeight: '800',
+  infoCard: {
+    gap: 4,
+    marginBottom: theme.spacing.lg,
   },
-
-  addButton: {
-    backgroundColor: '#302343',
-    borderWidth: 1,
-    borderColor: '#45345F',
-    borderRadius: 12,
-    paddingHorizontal: 13,
-    paddingVertical: 10,
-  },
-
-  addButtonText: {
-    color: '#C4A8FF',
-    fontSize: 11,
-    fontWeight: '900',
-  },
-
-  programCard: {
-    backgroundColor: COLORS.card,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 18,
-    padding: 15,
-    marginBottom: 12,
-  },
-
-  programMain: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 13,
-  },
-
-  programIcon: {
-    width: 49,
-    height: 49,
-    borderRadius: 15,
-    backgroundColor: '#302343',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-
-  programIconText: {
-    color: COLORS.purple,
-    fontSize: 24,
-  },
-
-  programInfo: {
-    flex: 1,
-  },
-
-  programTitle: {
-    color: COLORS.text,
-    fontSize: 15,
-    fontWeight: '800',
-  },
-
-  programDescription: {
-    color: COLORS.secondary,
-    fontSize: 11,
-    marginTop: 6,
-  },
-
-  arrow: {
-    color: COLORS.secondary,
-    fontSize: 27,
-  },
-
-  dayCard: {
-    backgroundColor: COLORS.card,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 17,
-    padding: 15,
-    marginBottom: 12,
-  },
-
-  dayMain: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 13,
-  },
-
-  dayNumber: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    backgroundColor: '#302343',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  dayNumberText: {
-    color: COLORS.purple,
-    fontSize: 18,
-    fontWeight: '900',
-  },
-
-  dayInfo: {
-    flex: 1,
-  },
-
-  dayTitle: {
-    color: COLORS.text,
-    fontSize: 14,
-    fontWeight: '800',
-  },
-
-  dayDescription: {
-    color: COLORS.secondary,
-    fontSize: 10,
-    marginTop: 5,
-  },
-
-  cardActions: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 14,
-  },
-
-  actionButton: {
-    flex: 1,
-    minHeight: 42,
-    backgroundColor: COLORS.purple,
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 10,
-  },
-
-  actionButtonText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '900',
-    textAlign: 'center',
-  },
-
-  secondaryButton: {
-    backgroundColor: '#211B30',
-    borderWidth: 1,
-    borderColor: '#45345F',
-  },
-
-  secondaryButtonText: {
-    color: '#C4A8FF',
-  },
-
-  dangerButton: {
-    backgroundColor: '#301C25',
-    borderWidth: 1,
-    borderColor: '#6A303E',
-  },
-
-  dangerButtonText: {
-    color: '#FCA5A5',
-  },
-
-  disabledButton: {
-    opacity: 0.5,
-  },
-
-  pressed: {
-    opacity: 0.75,
-  },
-
   exerciseCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 16,
-    marginBottom: 12,
+    gap: theme.spacing.md,
   },
-
   exerciseHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: theme.spacing.md,
   },
-
   exerciseNumber: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: '#302343',
+    width: 40,
+    height: 40,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
   },
-
-  exerciseNumberText: {
-    color: COLORS.purple,
-    fontSize: 15,
-    fontWeight: '900',
-  },
-
-  exerciseInfo: {
-    flex: 1,
-  },
-
-  exerciseTitle: {
-    color: COLORS.text,
-    fontSize: 14,
-    fontWeight: '800',
-  },
-
-  exerciseMuscle: {
-    color: COLORS.secondary,
-    fontSize: 10,
-    marginTop: 5,
-  },
-
-  exerciseDivider: {
-    height: 1,
-    backgroundColor: COLORS.border,
-    marginVertical: 15,
-  },
-
-  exerciseParameters: {
+  parameters: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: 10,
+    gap: theme.spacing.md,
   },
-
   parameter: {
-    minWidth: '20%',
-    flex: 1,
+    minWidth: 64,
+    gap: 2,
   },
-
-  parameterLabel: {
-    color: COLORS.secondary,
-    fontSize: 8,
-    fontWeight: '900',
-    letterSpacing: 0.6,
+  startCard: {
+    gap: theme.spacing.lg,
   },
-
-  parameterValue: {
-    color: COLORS.text,
-    fontSize: 15,
-    fontWeight: '900',
-    marginTop: 6,
-  },
-
-  infoCard: {
-    backgroundColor: '#191425',
-    borderWidth: 1,
-    borderColor: '#35264B',
-    borderRadius: 17,
-    padding: 17,
-    marginBottom: 20,
-  },
-
-  infoTitle: {
-    color: COLORS.text,
-    fontSize: 16,
-    fontWeight: '900',
-  },
-
-  infoDescription: {
-    color: COLORS.secondary,
-    fontSize: 11,
-    lineHeight: 18,
-    marginTop: 7,
-  },
-
-  emptyCard: {
-    backgroundColor: COLORS.card,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 18,
-    padding: 22,
-    alignItems: 'center',
-    marginBottom: 15,
-  },
-
-  emptyIcon: {
-    color: COLORS.purple,
-    fontSize: 34,
-  },
-
-  emptyTitle: {
-    color: COLORS.text,
-    fontSize: 15,
-    fontWeight: '900',
-    textAlign: 'center',
-    marginTop: 12,
-  },
-
-  emptyDescription: {
-    color: COLORS.secondary,
-    fontSize: 11,
-    lineHeight: 18,
-    textAlign: 'center',
-    marginTop: 8,
-    marginBottom: 15,
-  },
-
-  activeSessionCard: {
-    backgroundColor: '#191425',
-    borderWidth: 1,
-    borderColor: '#594276',
-    borderRadius: 19,
-    padding: 18,
-    marginBottom: 23,
-  },
-
-  activeBadge: {
+  startTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
+    gap: theme.spacing.md,
   },
-
-  activeDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: COLORS.green,
-  },
-
-  activeBadgeText: {
-    color: '#A8D9BE',
-    fontSize: 9,
-    fontWeight: '900',
-    letterSpacing: 1,
-  },
-
-  activeSessionTitle: {
-    color: COLORS.text,
-    fontSize: 20,
-    fontWeight: '900',
-    marginTop: 17,
-  },
-
-  activeSessionDescription: {
-    color: COLORS.secondary,
-    fontSize: 12,
-    marginTop: 6,
-    marginBottom: 15,
-  },
-
-  startWorkoutCard: {
-    backgroundColor: '#191425',
-    borderWidth: 1,
-    borderColor: '#45345F',
-    borderRadius: 19,
-    padding: 20,
-    marginTop: 10,
-  },
-
-  startWorkoutTitle: {
-    color: COLORS.text,
-    fontSize: 18,
-    fontWeight: '900',
-  },
-
-  startWorkoutDescription: {
-    color: COLORS.secondary,
-    fontSize: 11,
-    lineHeight: 18,
-    marginTop: 8,
-    marginBottom: 18,
-  },
-
-  startButton: {
-    minHeight: 52,
-    backgroundColor: COLORS.purple,
+  startIcon: {
+    width: 44,
+    height: 44,
     borderRadius: 14,
+    alignItems: 'center',
     justifyContent: 'center',
-    alignItems: 'center',
-    padding: 12,
   },
-
-  startButtonText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '900',
-    textAlign: 'center',
-  },
-
-  backButton: {
-    alignSelf: 'flex-start',
-    backgroundColor: '#211B30',
-    borderWidth: 1,
-    borderColor: '#45345F',
-    borderRadius: 12,
-    paddingHorizontal: 15,
-    paddingVertical: 10,
-    marginBottom: 20,
-  },
-
-  backButtonText: {
-    color: '#C4A8FF',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-
-  errorCard: {
-    backgroundColor: '#301C25',
-    borderWidth: 1,
-    borderColor: '#6A303E',
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 15,
-  },
-
-  errorText: {
-    color: '#FCA5A5',
-    fontSize: 12,
-    lineHeight: 18,
-  },
-
-  warningCard: {
-    backgroundColor: '#302B39',
-    borderRadius: 12,
-    padding: 13,
-    marginBottom: 18,
-  },
-
-  warningText: {
-    color: '#D5C4FF',
-    fontSize: 11,
-    lineHeight: 17,
-  },
-
-  loadingContainer: {
-    padding: 40,
-    alignItems: 'center',
-  },
-
-  loadingText: {
-    color: COLORS.secondary,
-    fontSize: 12,
-    marginTop: 15,
-  },
-
   footer: {
     alignItems: 'center',
-    marginTop: 35,
-    paddingVertical: 20,
+    gap: 4,
+    marginTop: theme.spacing.md,
   },
-
-  footerBrand: {
-    color: COLORS.purple,
-    fontSize: 13,
-    fontWeight: '900',
-    letterSpacing: 3,
+  fieldBlock: {
+    gap: theme.spacing.sm,
   },
-
-  footerDescription: {
-    color: COLORS.secondary,
-    fontSize: 8,
-    letterSpacing: 2,
-    marginTop: 6,
-  },
-
-  keyboardAvoidingView: {
-    flex: 1,
-  },
-
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.75)',
-    justifyContent: 'flex-end',
-  },
-
-  modalCard: {
-    backgroundColor: '#15131D',
-    borderWidth: 1,
-    borderColor: '#35264B',
-    borderTopLeftRadius: 25,
-    borderTopRightRadius: 25,
-    padding: 22,
-    paddingBottom: 35,
-    maxHeight: '90%',
-  },
-
-  modalScrollContent: {
-    flexGrow: 1,
-    paddingBottom: 8,
-  },
-
-  modalTitle: {
-    color: COLORS.text,
-    fontSize: 21,
-    fontWeight: '900',
-    marginBottom: 22,
-  },
-
-  fieldContainer: {
-    marginBottom: 17,
-  },
-
-  fieldLabel: {
-    color: COLORS.secondary,
-    fontSize: 11,
-    fontWeight: '800',
-    marginBottom: 8,
-  },
-
-  input: {
-    backgroundColor: '#0F0D15',
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 13,
-    color: COLORS.text,
-    fontSize: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-  },
-
-  multilineInput: {
-    minHeight: 90,
-    textAlignVertical: 'top',
-  },
-
-  modalActions: {
+  chips: {
     flexDirection: 'row',
-    gap: 10,
-    marginTop: 10,
+    flexWrap: 'wrap',
+    gap: theme.spacing.sm,
   },
-})
+  chip: {
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderWidth: 1,
+  },
+  formGrid: {
+    flexDirection: 'row',
+    gap: theme.spacing.md,
+  },
+}))
