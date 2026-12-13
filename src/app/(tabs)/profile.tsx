@@ -13,7 +13,6 @@ import {
   Alert,
   Pressable,
   RefreshControl,
-  StyleSheet,
   Switch,
   View,
 } from 'react-native'
@@ -63,7 +62,7 @@ import {
 import { makeStyles, useTheme, useThemeSettings } from '@/theme'
 import type { ThemeMode } from '@/theme'
 
-const GOALS: Array<{ value: ProfileGoal; label: string }> = [
+const GOALS: { value: ProfileGoal; label: string }[] = [
   { value: 'muscle_gain', label: 'Набор массы' },
   { value: 'weight_loss', label: 'Снижение веса' },
   { value: 'maintenance', label: 'Поддержание формы' },

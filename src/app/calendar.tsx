@@ -13,7 +13,6 @@ import {
   Pressable,
   RefreshControl,
   ScrollView,
-  StyleSheet,
   View,
 } from 'react-native'
 
@@ -103,7 +102,10 @@ export default function CalendarScreen() {
     enabled: formProgramId !== null,
   })
 
-  const events = eventsQuery.data ?? []
+  const events = useMemo(
+    () => eventsQuery.data ?? [],
+    [eventsQuery.data],
+  )
   const programs = programsQuery.data ?? []
   const days = daysQuery.data ?? []
 

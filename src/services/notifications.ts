@@ -7,6 +7,10 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import * as Notifications from 'expo-notifications'
+import {
+  AndroidImportance,
+  IosAuthorizationStatus,
+} from 'expo-notifications'
 import { Platform } from 'react-native'
 
 import { parseApiDate, todayApiDate } from '@/lib/dates'
@@ -49,7 +53,7 @@ async function ensureAndroidChannel(): Promise<void> {
 
   await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
     name: 'Тренировки',
-    importance: Notifications.AndroidImportance.DEFAULT,
+    importance: AndroidImportance.DEFAULT,
     vibrationPattern: [0, 220, 120, 220],
     lightColor: '#A78BFA',
   })
@@ -80,8 +84,7 @@ export async function hasNotificationPermission(): Promise<boolean> {
 
     return (
       settings.granted ||
-      settings.ios?.status ===
-        Notifications.IosAuthorizationStatus.PROVISIONAL
+      settings.ios?.status === IosAuthorizationStatus.PROVISIONAL
     )
   } catch {
     return false

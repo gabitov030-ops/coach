@@ -69,10 +69,10 @@ export function startOfWeek(date: Date): Date {
 export function getMonthGrid(
   year: number,
   month: number,
-): Array<Array<Date>> {
+): Date[][] {
   const first = new Date(year, month, 1)
   const cursor = startOfWeek(first)
-  const weeks: Array<Array<Date>> = []
+  const weeks: Date[][] = []
 
   for (let week = 0; week < 6; week += 1) {
     const days: Date[] = []

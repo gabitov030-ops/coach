@@ -25,7 +25,6 @@ import {
 } from '@/components/ui'
 import { parseServerDateTime } from '@/lib/dates'
 import { formatClock } from '@/lib/format'
-import { queryKeys } from '@/lib/query-keys'
 import {
   completeWorkoutSet,
   finishWorkoutSession,

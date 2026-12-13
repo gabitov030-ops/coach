@@ -2,7 +2,7 @@
 // Показывается поверх приложения, пока восстанавливается сессия.
 
 import * as SplashScreen from 'expo-splash-screen'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Animated,
   Easing,
@@ -16,8 +16,10 @@ import { useTheme } from '@/theme'
 export function AnimatedSplashOverlay() {
   const theme = useTheme()
   const [visible, setVisible] = useState(true)
-  const opacity = useRef(new Animated.Value(1)).current
-  const scale = useRef(new Animated.Value(0.94)).current
+  // Значения анимации создаём лениво через useState: React Compiler
+  // не разрешает читать ref.current во время рендера.
+  const [opacity] = useState(() => new Animated.Value(1))
+  const [scale] = useState(() => new Animated.Value(0.94))
 
   useEffect(() => {
     SplashScreen.hideAsync().catch(() => {

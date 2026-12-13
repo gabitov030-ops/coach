@@ -1,6 +1,5 @@
 // Нижняя шторка для форм и действий.
 
-import { Ionicons } from '@expo/vector-icons'
 import type { ReactNode } from 'react'
 import {
   KeyboardAvoidingView,

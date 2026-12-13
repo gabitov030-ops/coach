@@ -44,7 +44,6 @@ import {
 import { queryKeys } from '@/lib/query-keys'
 import { getCalendarEvents, type CalendarEvent } from '@/services/calendar'
 import { getNutritionDay } from '@/services/nutrition'
-import { getProfile } from '@/services/profile'
 import {
   getActiveWorkoutSession,
   getRecentWorkoutSessions,
@@ -52,13 +51,6 @@ import {
 } from '@/services/sessions'
 import { getStatistics } from '@/services/statistics'
 import { makeStyles, useTheme, useThemeSettings } from '@/theme'
-
-const MEALS_LABEL = {
-  breakfast: 'Завтрак',
-  lunch: 'Обед',
-  dinner: 'Ужин',
-  snack: 'Перекус',
-} as const
 
 export default function HomeScreen() {
   const theme = useTheme()
@@ -76,11 +68,6 @@ export default function HomeScreen() {
     [],
   )
   const weekEnd = useMemo(() => addDays(weekStart, 6), [weekStart])
-
-  const profileQuery = useQuery({
-    queryKey: queryKeys.profile.details,
-    queryFn: getProfile,
-  })
 
   const activeQuery = useQuery({
     queryKey: queryKeys.sessions.active,
@@ -148,7 +135,6 @@ export default function HomeScreen() {
   const nutrition = nutritionQuery.data
   const recent = recentQuery.data ?? []
   const nickname = user?.nickname ?? 'атлет'
-  const avatarUrl = profileQuery.data?.avatar_url
 
   const hasError = [
     activeQuery,

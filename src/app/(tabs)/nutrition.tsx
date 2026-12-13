@@ -15,7 +15,6 @@ import {
   Pressable,
   RefreshControl,
   ScrollView,
-  StyleSheet,
   View,
 } from 'react-native'
 
@@ -65,12 +64,12 @@ import {
 } from '@/services/nutrition'
 import { makeStyles, useTheme } from '@/theme'
 
-const MEALS: Array<{
+const MEALS: {
   value: MealType
   label: string
   short: string
   icon: keyof typeof Ionicons.glyphMap
-}> = [
+}[] = [
   { value: 'breakfast', label: 'Завтрак', short: 'Завтрак', icon: 'sunny-outline' },
   { value: 'lunch', label: 'Обед', short: 'Обед', icon: 'restaurant-outline' },
   { value: 'dinner', label: 'Ужин', short: 'Ужин', icon: 'moon-outline' },
@@ -122,6 +121,9 @@ export default function NutritionScreen() {
   const [foodsSheetVisible, setFoodsSheetVisible] = useState(false)
   const [foodForm, setFoodForm] = useState<FoodFormState>(EMPTY_FOOD_FORM)
   const [foodFormVisible, setFoodFormVisible] = useState(false)
+  // Если продукт создают из шторки записи, после сохранения возвращаемся к ней.
+  const [returnToEntryAfterFood, setReturnToEntryAfterFood] =
+    useState(false)
 
   // Шторка целей.
   const [targetsSheetVisible, setTargetsSheetVisible] = useState(false)
@@ -150,8 +152,14 @@ export default function NutritionScreen() {
   })
 
   const day = dayQuery.data
-  const foods = foodsQuery.data ?? []
-  const history = historyQuery.data ?? []
+  const foods = useMemo(
+    () => foodsQuery.data ?? [],
+    [foodsQuery.data],
+  )
+  const history = useMemo(
+    () => historyQuery.data ?? [],
+    [historyQuery.data],
+  )
 
   const selectedFood = useMemo(
     () => foods.find((food) => food.id === selectedFoodId) ?? null,
@@ -292,9 +300,22 @@ export default function NutritionScreen() {
 
       return createNutritionFood(payload)
     },
-    onSuccess: async () => {
+    onSuccess: async (food) => {
+      const shouldReturnToEntry =
+        returnToEntryAfterFood && !foodForm.id
+
       setFoodFormVisible(false)
       setFoodForm(EMPTY_FOOD_FORM)
+
+      if (shouldReturnToEntry) {
+        // Продукт добавлен из записи дневника: сразу подставляем его.
+        setReturnToEntryAfterFood(false)
+        setSelectedFoodId(food.id)
+        setFoodSearch('')
+        setFoodsSheetVisible(false)
+        setEntrySheetVisible(true)
+      }
+
       await queryClient.invalidateQueries({
         queryKey: ['nutrition', 'foods'],
       })
@@ -388,7 +409,7 @@ export default function NutritionScreen() {
     setTargetsSheetVisible(true)
   }
 
-  function openFoodForm(food?: NutritionFood) {
+  function openFoodForm(food?: NutritionFood, initialName?: string) {
     setFoodForm(
       food
         ? {
@@ -399,7 +420,10 @@ export default function NutritionScreen() {
             fat: String(food.fat),
             carbs: String(food.carbs),
           }
-        : EMPTY_FOOD_FORM,
+        : {
+            ...EMPTY_FOOD_FORM,
+            name: initialName?.trim() ?? '',
+          },
     )
     setFoodFormVisible(true)
   }
@@ -742,7 +766,10 @@ export default function NutritionScreen() {
 
         <IconButton
           icon="book-outline"
-          onPress={() => setFoodsSheetVisible(true)}
+          onPress={() => {
+            setReturnToEntryAfterFood(false)
+            setFoodsSheetVisible(true)
+          }}
           accessibilityLabel="Библиотека продуктов"
           variant="surface"
         />
@@ -890,7 +917,8 @@ export default function NutritionScreen() {
                 onAction={() => {
                   setEntrySheetVisible(false)
                   setFoodsSheetVisible(true)
-                  openFoodForm()
+                  setReturnToEntryAfterFood(true)
+                  openFoodForm(undefined, foodSearch)
                 }}
               />
             ) : filteredFoods.length === 0 ? (
@@ -903,7 +931,8 @@ export default function NutritionScreen() {
                 onAction={() => {
                   setEntrySheetVisible(false)
                   setFoodsSheetVisible(true)
-                  openFoodForm()
+                  setReturnToEntryAfterFood(true)
+                  openFoodForm(undefined, foodSearch)
                 }}
               />
             ) : (
@@ -1012,6 +1041,7 @@ export default function NutritionScreen() {
           setFoodsSheetVisible(false)
           setFoodFormVisible(false)
           setFoodForm(EMPTY_FOOD_FORM)
+          setReturnToEntryAfterFood(false)
         }}
         title={foodFormVisible ? 'Продукт' : 'Библиотека продуктов'}
         subtitle={
@@ -1036,7 +1066,10 @@ export default function NutritionScreen() {
               label="Новый продукт"
               icon="add"
               fullWidth
-              onPress={() => openFoodForm()}
+              onPress={() => {
+                setReturnToEntryAfterFood(false)
+                openFoodForm()
+              }}
             />
           )
         }

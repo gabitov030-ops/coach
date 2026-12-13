@@ -57,7 +57,7 @@ import {
 } from '@/services/workouts'
 import { makeStyles, useTheme } from '@/theme'
 
-const MUSCLE_GROUPS: Array<{ value: MuscleGroup; label: string }> = [
+const MUSCLE_GROUPS: { value: MuscleGroup; label: string }[] = [
   { value: 'chest', label: 'Грудь' },
   { value: 'back', label: 'Спина' },
   { value: 'shoulders', label: 'Плечи' },
