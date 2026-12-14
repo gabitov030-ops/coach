@@ -14,16 +14,13 @@ from typing import Optional
 
 from training.database import get_connection
 from training.auth import get_current_user
+from training.config import UPLOADS_DIR
 
 
 router = APIRouter()
 
 # Папка, в которой будут храниться фотографии пользователей.
-AVATAR_DIR = (
-    Path(__file__).resolve().parent.parent
-    / "uploads"
-    / "avatars"
-)
+AVATAR_DIR = UPLOADS_DIR / "avatars"
 
 # Разрешённые форматы изображений.
 ALLOWED_IMAGE_TYPES = {

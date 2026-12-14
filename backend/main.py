@@ -1,32 +1,38 @@
+import sqlite3
+from contextlib import asynccontextmanager
 
-import os
-from pathlib import Path
-
-from dotenv import load_dotenv
-
-# Загружаем локальные переменные окружения до импорта модулей,
-# которые читают настройки при старте (например, training.auth).
-load_dotenv(Path(__file__).resolve().parent / ".env")
-
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
+from training.config import CORS_ORIGINS, ENVIRONMENT, UPLOADS_DIR
+from training.database import get_connection, init_db
 from training.exercises import router as exercises_router
 from training.users import router as users_router
-from training.database import init_db
 from training.profiles import router as profiles_router
 from training.workouts import router as workouts_router
 from history.sessions import router as sessions_router
 from history.statistics import router as statistics_router
-from fastapi.staticfiles import StaticFiles
+
+
+# Готовим базу и папку загрузок при старте приложения.
+# Так же работает и в тестах: TestClient запускает lifespan.
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    init_db()
+    yield
+
 
 app = FastAPI(
     title="Coach",
     description="Your personal training system",
-    version="0.1.0"
+    version="0.1.0",
+    lifespan=lifespan,
 )
 
-UPLOADS_DIR = Path(__file__).resolve().parent / "uploads"
+
+# Раздаём аватары пользователей.
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 
 app.mount(
@@ -35,15 +41,6 @@ app.mount(
     name="uploads"
 )
 
-CORS_ORIGINS = [
-    origin.strip()
-    for origin in os.getenv(
-        "COACH_CORS_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173,"
-        "http://localhost:8081,http://127.0.0.1:8081",
-    ).split(",")
-    if origin.strip()
-]
 
 app.add_middleware(
     CORSMiddleware,
@@ -53,7 +50,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-init_db()
 
 app.include_router(
     exercises_router,
@@ -97,4 +93,24 @@ def home():
     return {
         "message": "Welcome to Coach",
         "status": "online"
+    }
+
+
+# Проверка живости для мониторинга и CI.
+@app.get("/health")
+def health():
+    try:
+        with get_connection() as connection:
+            connection.execute("SELECT 1").fetchone()
+    except sqlite3.Error as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Database is unavailable"
+        ) from error
+
+    return {
+        "status": "ok",
+        "database": "ok",
+        "environment": ENVIRONMENT,
+        "version": app.version,
     }

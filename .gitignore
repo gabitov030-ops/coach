@@ -37,9 +37,11 @@ yarn-error.*
 # backend
 backend/.venv/
 backend/coach.db
+backend/coach.db-*
 backend/uploads/
 __pycache__/
 *.py[cod]
+.pytest_cache/
 
 # logs
 *.log

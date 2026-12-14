@@ -7,6 +7,8 @@ import sqlite3
 
 from training.database import get_connection
 from training.auth import hash_password, verify_password, create_access_token
+from training.config import UPLOADS_DIR
+from training.seed import seed_user_defaults
 
 from fastapi import Depends
 from training.auth import get_current_user
@@ -14,11 +16,7 @@ from training.auth import get_current_user
 router = APIRouter()
 
 # Папка с аватарами пользователей.
-AVATAR_DIR = (
-    Path(__file__).resolve().parent.parent
-    / "uploads"
-    / "avatars"
-)
+AVATAR_DIR = UPLOADS_DIR / "avatars"
 
 
 class UserRegister(BaseModel):
@@ -53,6 +51,10 @@ def register_user(user: UserRegister):
             )
 
             user_id = cursor.lastrowid
+
+            # Новому пользователю сразу наполняем библиотеку
+            # упражнений и продуктов.
+            seed_user_defaults(connection, user_id)
 
     except sqlite3.IntegrityError:
         raise HTTPException(
@@ -236,9 +238,9 @@ def delete_account(
             (user_id,)
         )
 
-        # Календарь и питание создаются лениво — на всякий случай
-        # используем их функции инициализации.
-        from history.sessions import (
+        # Календарь и питание создаются при инициализации базы,
+        # но на всякий случай используем общие функции схемы.
+        from training.schema import (
             ensure_nutrition_tables,
             ensure_workout_calendar_table,
         )

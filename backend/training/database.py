@@ -1,16 +1,19 @@
 
 import sqlite3
-from pathlib import Path
 
-DATABASE_PATH = Path(__file__).resolve().parent.parent / "coach.db"
+from training.config import DATABASE_PATH
+from training.schema import ensure_optional_tables
 
 
 # Создаём подключение к базе данных.
 def get_connection():
-    connection = sqlite3.connect(DATABASE_PATH)
+    connection = sqlite3.connect(DATABASE_PATH, timeout=30)
 
     # Включаем поддержку внешних ключей.
     connection.execute("PRAGMA foreign_keys = ON")
+
+    # Ждём освобождения блокировки, а не падаем сразу с ошибкой.
+    connection.execute("PRAGMA busy_timeout = 5000")
 
     # Позволяем обращаться к столбцам по названиям.
     connection.row_factory = sqlite3.Row
@@ -278,3 +281,6 @@ def init_db():
                     ON DELETE CASCADE
             )
         """)
+
+        # Календарь и питание создаём сразу, а не при первом запросе.
+        ensure_optional_tables(connection)

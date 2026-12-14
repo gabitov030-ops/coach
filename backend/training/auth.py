@@ -1,5 +1,4 @@
 
-import os
 from datetime import datetime, timedelta, timezone
 
 import jwt
@@ -7,18 +6,12 @@ from pwdlib import PasswordHash
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
+from training.config import ACCESS_TOKEN_EXPIRE_MINUTES, SECRET_KEY
+
 
 password_hash = PasswordHash.recommended()
 
-SECRET_KEY = os.getenv("COACH_SECRET_KEY")
-
-if not SECRET_KEY:
-    raise RuntimeError("COACH_SECRET_KEY is not configured")
-
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = int(
-    os.getenv("COACH_ACCESS_TOKEN_EXPIRE_MINUTES", "20160")
-)
 
 
 def hash_password(password: str) -> str:
@@ -36,6 +29,7 @@ def create_access_token(user_id: int) -> str:
 
     payload = {
         "sub": str(user_id),
+        "iat": datetime.now(timezone.utc),
         "exp": expire
     }
 

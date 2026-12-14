@@ -1,4 +1,6 @@
 # Импортируем инструменты FastAPI.
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 # Импортируем BaseModel для описания входящих данных.
@@ -10,7 +12,11 @@ from training.database import get_connection
 # Подключаем авторизацию пользователя.
 from training.auth import get_current_user
 
-from datetime import datetime
+# Общие функции создания таблиц календаря и питания.
+from training.schema import (
+    ensure_nutrition_tables,
+    ensure_workout_calendar_table,
+)
 
 
 # Создаём маршрутизатор истории тренировок.
@@ -796,30 +802,6 @@ def get_workout_history(
 # 8. КАЛЕНДАРЬ ТРЕНИРОВОК
 # ============================================
 
-# Таблица создаётся при первом обращении к календарю.
-# Это отдельная таблица: текущие программы и история тренировок не меняются.
-def ensure_workout_calendar_table(connection):
-    connection.execute(
-        """
-        CREATE TABLE IF NOT EXISTS workout_calendar_events (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            program_id INTEGER NOT NULL,
-            day_id INTEGER NOT NULL,
-            scheduled_date TEXT NOT NULL,
-            note TEXT NOT NULL DEFAULT '',
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        )
-        """
-    )
-
-    connection.execute(
-        """
-        CREATE INDEX IF NOT EXISTS idx_workout_calendar_user_date
-        ON workout_calendar_events (user_id, scheduled_date)
-        """
-    )
-
 
 # Данные для создания запланированной тренировки.
 class WorkoutCalendarEventCreate(BaseModel):
@@ -1003,7 +985,7 @@ def update_workout_calendar_event(
     event: WorkoutCalendarEventUpdate,
     current_user: dict = Depends(get_current_user)
 ):
-    updates = event.dict(exclude_unset=True)
+    updates = event.model_dump(exclude_unset=True)
     if not updates:
         raise HTTPException(status_code=422, detail="No fields to update")
 
@@ -1147,81 +1129,8 @@ def delete_workout_calendar_event(
 # 9. ДНЕВНИК ПИТАНИЯ COACH
 # ============================================
 # Маршруты используют тот же SQLite и авторизацию, что и тренировки.
-# Таблицы создаются автоматически при первом запросе.
+# Таблицы создаются при инициализации базы.
 # Данные каждого пользователя изолированы по user_id.
-
-
-# Создаём таблицы питания, не затрагивая существующие таблицы тренировок.
-def ensure_nutrition_tables(connection):
-    connection.execute(
-        """
-        CREATE TABLE IF NOT EXISTS nutrition_foods (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            name TEXT NOT NULL,
-            calories REAL NOT NULL DEFAULT 0,
-            protein REAL NOT NULL DEFAULT 0,
-            fat REAL NOT NULL DEFAULT 0,
-            carbs REAL NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        )
-        """
-    )
-
-    connection.execute(
-        """
-        CREATE INDEX IF NOT EXISTS idx_nutrition_foods_user_name
-        ON nutrition_foods (user_id, name)
-        """
-    )
-
-    connection.execute(
-        """
-        CREATE TABLE IF NOT EXISTS nutrition_targets (
-            user_id INTEGER PRIMARY KEY,
-            calories REAL NOT NULL DEFAULT 2500,
-            protein REAL NOT NULL DEFAULT 150,
-            fat REAL NOT NULL DEFAULT 80,
-            carbs REAL NOT NULL DEFAULT 295,
-            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        )
-        """
-    )
-
-    connection.execute(
-        """
-        CREATE TABLE IF NOT EXISTS nutrition_entries (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            food_id INTEGER,
-            entry_date TEXT NOT NULL,
-            meal_type TEXT NOT NULL,
-            food_name TEXT NOT NULL,
-            amount_g REAL NOT NULL,
-            calories REAL NOT NULL DEFAULT 0,
-            protein REAL NOT NULL DEFAULT 0,
-            fat REAL NOT NULL DEFAULT 0,
-            carbs REAL NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        )
-        """
-    )
-
-    connection.execute(
-        """
-        CREATE INDEX IF NOT EXISTS idx_nutrition_entries_user_date
-        ON nutrition_entries (user_id, entry_date)
-        """
-    )
-
-    connection.execute(
-        """
-        CREATE INDEX IF NOT EXISTS idx_nutrition_entries_user_food
-        ON nutrition_entries (user_id, food_id)
-        """
-    )
 
 
 # Данные для создания продукта. Все значения указаны на 100 граммов.
@@ -1407,21 +1316,30 @@ def get_nutrition_foods(
     with get_connection() as connection:
         ensure_nutrition_tables(connection)
 
-        query = """
+        # SQLite LIKE/lower не работают с кириллицей,
+        # поэтому поиск фильтруем в Python по casefold.
+        foods = connection.execute(
+            """
             SELECT id, name, calories, protein, fat, carbs, created_at, updated_at
             FROM nutrition_foods
             WHERE user_id = ?
-        """
-        params = [current_user["id"]]
+            ORDER BY name COLLATE NOCASE
+            """,
+            (current_user["id"],)
+        ).fetchall()
 
-        if search and search.strip():
-            query += " AND name LIKE ?"
-            params.append(f"%{search.strip()}%")
+    search_text = (search or "").strip().casefold()
 
-        query += " ORDER BY name COLLATE NOCASE"
-        foods = connection.execute(query, params).fetchall()
+    result = [dict(food) for food in foods]
 
-    return [dict(food) for food in foods]
+    if search_text:
+        result = [
+            food
+            for food in result
+            if search_text in food["name"].casefold()
+        ]
+
+    return result
 
 
 # Добавляем собственный продукт с пищевой ценностью на 100 г.
