@@ -3,7 +3,8 @@
 // таймауты и приводит сообщения об ошибках к понятному виду.
 
 import { Platform } from 'react-native'
-import * as FileSystem from 'expo-file-system/legacy'
+
+import type * as ExpoFileSystem from 'expo-file-system/legacy'
 
 import { API_BASE_URL } from '@/config/api'
 
@@ -290,7 +291,13 @@ export async function apiUploadFile<T>(
 
   const token = await getAccessToken()
 
-  let result: Awaited<ReturnType<typeof FileSystem.uploadAsync>>
+  // На web модуль не нужен, поэтому импортируем его только на телефоне:
+  // статический импорт ломает web-рендер в Expo Router.
+  const FileSystem: typeof ExpoFileSystem = await import(
+    'expo-file-system/legacy'
+  )
+
+  let result: Awaited<ReturnType<typeof ExpoFileSystem.uploadAsync>>
 
   try {
     result = await FileSystem.uploadAsync(
