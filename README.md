@@ -144,13 +144,28 @@ eas build --profile production --platform all
 
 ## Деплой backend
 
-Пошаговая инструкция: `backend/DEPLOY.md` (Fly.io, Railway, Render или VPS).
-В репозитории уже есть `backend/Dockerfile`, `backend/fly.toml`
+Backend задеплоен на Fly.io:
+
+- API: `https://coach-api-gabitov.fly.dev`
+- проверка: `https://coach-api-gabitov.fly.dev/health`
+- приложение Fly: `coach-api-gabitov`, регион `fra`, volume `coach_data` → `/data`
+- production-профиль в `eas.json` уже использует этот адрес.
+
+Обновление после изменений backend:
+
+```bat
+cd backend
+fly deploy
+```
+
+Пошаговая инструкция для повторного деплоя или другой площадки:
+`backend/DEPLOY.md` (Fly.io, Railway, Render или VPS).
+В репозитории есть `backend/Dockerfile`, `backend/fly.toml`
 и `backend/.env.production.example`.
 
-После деплоя:
+После смены домена:
 1. проверь `https://твой-домен/health`;
-2. пропиши этот адрес в `EXPO_PUBLIC_API_URL` для production-сборки EAS;
+2. пропиши адрес в `EXPO_PUBLIC_API_URL` в `eas.json` для production;
 3. создай пользователя и проверь, что данные сохраняются после редеплоя.
 
 Для SQLite обязателен постоянный volume. Включать несколько инстансов

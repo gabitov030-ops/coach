@@ -4,6 +4,24 @@ Backend — FastAPI + SQLite. Для production нужен HTTPS-домен,
 постоянный volume для базы и один экземпляр приложения:
 SQLite не рассчитан на несколько машин одновременно.
 
+## Текущий деплой
+
+| Что | Значение |
+| --- | --- |
+| API | `https://coach-api-gabitov.fly.dev` |
+| Health | `https://coach-api-gabitov.fly.dev/health` |
+| Fly app | `coach-api-gabitov` |
+| Регион | `fra` |
+| Volume | `coach_data` → `/data` |
+| EAS production | `EXPO_PUBLIC_API_URL=https://coach-api-gabitov.fly.dev` |
+
+Обновить backend после изменений:
+
+```bat
+cd backend
+fly deploy
+```
+
 ## Что понадобится
 
 - аккаунт хостинга (Fly.io, Railway, Render или свой VPS);

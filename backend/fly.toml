@@ -2,7 +2,7 @@
 # Замени app на своё уникальное имя и при необходимости region.
 # Секрет задаётся командой: fly secrets set COACH_SECRET_KEY=...
 
-app = "coach-api"
+app = "coach-api-gabitov"
 primary_region = "fra"
 
 [build]
