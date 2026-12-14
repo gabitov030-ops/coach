@@ -61,23 +61,19 @@ export async function saveProfile(
 export async function uploadAvatar(
   asset: AvatarAsset,
 ): Promise<string> {
-  const formData = new FormData()
-
-  if (asset.file) {
-    // Web: ImagePicker отдаёт готовый File.
-    formData.append('file', asset.file)
-  } else {
-    formData.append('file', {
-      uri: asset.uri,
-      name: asset.fileName || 'avatar.jpg',
-      type: asset.mimeType || 'image/jpeg',
-    } as unknown as Blob)
-  }
-
-  const result = await api.post<{
+  const result = await api.uploadFile<{
     message: string
     avatar_url: string
-  }>('/users/profile/avatar', formData, { timeoutMs: 60_000 })
+  }>(
+    '/users/profile/avatar',
+    {
+      uri: asset.uri,
+      name: asset.fileName || 'avatar.jpg',
+      mimeType: asset.mimeType || 'image/jpeg',
+      file: asset.file ?? null,
+    },
+    { timeoutMs: 60_000 },
+  )
 
   return result.avatar_url
 }

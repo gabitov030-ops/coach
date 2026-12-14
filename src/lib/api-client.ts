@@ -2,6 +2,9 @@
 // Все сервисы ходят через него: он добавляет токен, обрабатывает 401,
 // таймауты и приводит сообщения об ошибках к понятному виду.
 
+import { Platform } from 'react-native'
+import * as FileSystem from 'expo-file-system/legacy'
+
 import { API_BASE_URL } from '@/config/api'
 
 import { clearAccessToken, getAccessToken } from './token-storage'
@@ -204,6 +207,17 @@ export async function apiRequest<T>(
       throw new ApiError('Запрос отменён.', 0)
     }
 
+    // В разработке показываем исходную причину — без неё нативные
+    // ошибки загрузки файлов выглядят как «проверь Wi-Fi».
+    if (__DEV__) {
+      console.warn(
+        '[api] network error',
+        method,
+        path,
+        error instanceof Error ? error.message : String(error),
+      )
+    }
+
     throw new ApiError(NETWORK_ERROR_MESSAGE, 0, error)
   } finally {
     clearTimeout(timeoutId)
@@ -239,6 +253,98 @@ export async function apiRequest<T>(
   return data as T
 }
 
+export type ApiUploadFile = {
+  uri: string
+  name?: string | null
+  mimeType?: string | null
+  file?: Blob | null
+}
+
+// Загрузка файла. На телефоне используем нативный uploadAsync:
+// обычный fetch с FormData на iOS иногда не может прочитать выбранный файл.
+// На web остаётся FormData с File из image picker.
+export async function apiUploadFile<T>(
+  path: string,
+  upload: ApiUploadFile,
+  options: { timeoutMs?: number } = {},
+): Promise<T> {
+  if (Platform.OS === 'web') {
+    const formData = new FormData()
+
+    if (upload.file) {
+      formData.append('file', upload.file)
+    } else {
+      formData.append('file', {
+        uri: upload.uri,
+        name: upload.name || 'avatar.jpg',
+        type: upload.mimeType || 'image/jpeg',
+      } as unknown as Blob)
+    }
+
+    return apiRequest<T>(path, {
+      method: 'POST',
+      body: formData,
+      timeoutMs: options.timeoutMs ?? 60_000,
+    })
+  }
+
+  const token = await getAccessToken()
+
+  let result: Awaited<ReturnType<typeof FileSystem.uploadAsync>>
+
+  try {
+    result = await FileSystem.uploadAsync(
+      `${API_BASE_URL}${path}`,
+      upload.uri,
+      {
+        httpMethod: 'POST',
+        uploadType: FileSystem.FileSystemUploadType.MULTIPART,
+        fieldName: 'file',
+        mimeType: upload.mimeType || 'image/jpeg',
+        headers: {
+          Accept: 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      },
+    )
+  } catch (error) {
+    if (__DEV__) {
+      console.warn(
+        '[api] upload error',
+        path,
+        error instanceof Error ? error.message : String(error),
+      )
+    }
+
+    throw new ApiError(NETWORK_ERROR_MESSAGE, 0, error)
+  }
+
+  if (result.status === 401 && token) {
+    await clearAccessToken()
+    unauthorizedHandler?.()
+  }
+
+  let data: unknown = null
+
+  if (result.body.length > 0) {
+    try {
+      data = JSON.parse(result.body)
+    } catch {
+      data = result.body
+    }
+  }
+
+  if (result.status < 200 || result.status >= 300) {
+    throw new ApiError(
+      extractErrorMessage(data, result.status),
+      result.status,
+      data,
+    )
+  }
+
+  return data as T
+}
+
 export const api = {
   get: <T>(path: string, options?: Omit<ApiRequestOptions, 'method' | 'body'>) =>
     apiRequest<T>(path, { ...options, method: 'GET' }),
@@ -265,4 +371,10 @@ export const api = {
     path: string,
     options?: Omit<ApiRequestOptions, 'method' | 'body'>,
   ) => apiRequest<T>(path, { ...options, method: 'DELETE' }),
+
+  uploadFile: <T>(
+    path: string,
+    upload: ApiUploadFile,
+    options?: { timeoutMs?: number },
+  ) => apiUploadFile<T>(path, upload, options),
 }
