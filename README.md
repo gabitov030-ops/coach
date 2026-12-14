@@ -130,6 +130,21 @@ eas build --profile preview --platform android
 eas build --profile production --platform all
 ```
 
+**iOS без Apple Developer Program.** Standalone-сборка и TestFlight требуют
+платный аккаунт Apple Developer ($99/год) и подпись приложения.
+До его появления iPhone тестируется через Expo Go:
+`npx expo start --go --lan`, затем QR или `exp://<IP>:8081`.
+Android-сборка не требует Apple-аккаунта и собирается через EAS.
+
+Когда аккаунт появится:
+
+```bat
+eas build --profile preview --platform ios
+:: или для TestFlight
+eas build --profile production --platform ios
+eas submit --platform ios
+```
+
 Идентификаторы приложения заданы в `app.json`:
 `com.danil.coach` для iOS и Android. Их можно заменить на свои
 до первой публикации.
