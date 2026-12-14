@@ -29,6 +29,8 @@ CoachMobile/
 │   ├── training/        # пользователи, профили, программы, схема, стартовые данные
 │   ├── history/         # тренировки, статистика, питание, календарь
 │   ├── tests/           # интеграционные тесты API (pytest)
+│   ├── Dockerfile       # production-образ
+│   ├── DEPLOY.md        # деплой на Fly.io / Railway / Render / VPS
 │   └── coach.db         # база SQLite (не коммитится)
 ├── assets/              # иконки, картинки
 └── app.json             # конфигурация Expo
@@ -139,6 +141,20 @@ eas build --profile production --platform all
 `expo-build-properties` разрешает HTTP-запросы к локальному backend
 на Android (`usesCleartextTraffic`) и iOS (`NSAllowsLocalNetworking`).
 Перед публикацией с HTTPS эти исключения можно убрать.
+
+## Деплой backend
+
+Пошаговая инструкция: `backend/DEPLOY.md` (Fly.io, Railway, Render или VPS).
+В репозитории уже есть `backend/Dockerfile`, `backend/fly.toml`
+и `backend/.env.production.example`.
+
+После деплоя:
+1. проверь `https://твой-домен/health`;
+2. пропиши этот адрес в `EXPO_PUBLIC_API_URL` для production-сборки EAS;
+3. создай пользователя и проверь, что данные сохраняются после редеплоя.
+
+Для SQLite обязателен постоянный volume. Включать несколько инстансов
+backend нельзя — для этого нужен PostgreSQL.
 
 ## Уведомления
 

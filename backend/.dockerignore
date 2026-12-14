@@ -1,0 +1,23 @@
+# В образ не попадают локальные данные, тесты и секреты.
+
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+tests/
+requirements-dev.txt
+pytest.ini
+test.bat
+run.bat
+
+coach.db
+coach.db-*
+uploads/
+.env
+.env.*
+!/.env.example
+
+*.log
+.git/
+.gitignore
+*.md

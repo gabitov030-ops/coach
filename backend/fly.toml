@@ -1,0 +1,33 @@
+# Пример конфигурации Fly.io для backend Coach.
+# Замени app на своё уникальное имя и при необходимости region.
+# Секрет задаётся командой: fly secrets set COACH_SECRET_KEY=...
+
+app = "coach-api"
+primary_region = "fra"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  COACH_ENV = "production"
+  COACH_DATABASE_PATH = "/data/coach.db"
+  COACH_UPLOADS_DIR = "/data/uploads"
+  COACH_ACCESS_TOKEN_EXPIRE_MINUTES = "43200"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "10s"
+    method = "GET"
+    path = "/health"
+
+[[mounts]]
+  source = "coach_data"
+  destination = "/data"
