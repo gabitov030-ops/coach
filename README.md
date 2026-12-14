@@ -100,6 +100,46 @@ test.bat             # интеграционные тесты API
 регистрация и токены, профиль и аватар, программы/дни/упражнения,
 полный цикл тренировки, статистика, календарь и дневник питания.
 
+## CI
+
+GitHub Actions: `.github/workflows/ci.yml`.
+
+На каждый push в `main` и pull request запускаются две задачи:
+- мобильное приложение — `npm ci`, `npm run typecheck`, `npm run lint`, `expo export --platform web`;
+- backend — установка зависимостей и `pytest` на временной базе.
+
+## Сборка через EAS
+
+Для внутренних сборок нужен аккаунт Expo.
+
+```bat
+npm install -g eas-cli
+eas login
+eas init          :: добавит projectId в app.json
+```
+
+Профили в `eas.json`:
+- `development` — dev client с APK для отладки и push;
+- `preview` — внутренняя сборка APK;
+- `production` — сборка для сторов с автоувеличением версии.
+
+```bat
+eas build --profile preview --platform android
+eas build --profile production --platform all
+```
+
+Идентификаторы приложения заданы в `app.json`:
+`com.danil.coach` для iOS и Android. Их можно заменить на свои
+до первой публикации.
+
+Для `preview` и `development` в `eas.json` прописан адрес локального backend.
+Если IP компьютера изменился — обнови `EXPO_PUBLIC_API_URL` в `eas.json`
+или задай переменную через EAS Environment. Для production используй HTTPS.
+
+`expo-build-properties` разрешает HTTP-запросы к локальному backend
+на Android (`usesCleartextTraffic`) и iOS (`NSAllowsLocalNetworking`).
+Перед публикацией с HTTPS эти исключения можно убрать.
+
 ## Уведомления
 
 В v1 используются локальные напоминания (09:00 в день запланированной тренировки).

@@ -8,9 +8,18 @@
     "scheme": "coach",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.danil.coach",
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        }
+      }
     },
     "android": {
+      "package": "com.danil.coach",
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#150E24",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -24,6 +33,14 @@
     },
     "plugins": [
       "expo-router",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
       [
         "expo-splash-screen",
         {

@@ -1,0 +1,43 @@
+# Что не отправлять в EAS Build.
+# Для мобильной сборки нужны только приложение и assets,
+# backend и локальные артефакты остаются на компьютере.
+
+# Зависимости
+node_modules/
+
+# Expo и сборки
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Нативные сгенерированные папки
+android/
+ios/
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Логи и кэши
+*.log
+.metro-health-check*
+.pytest_cache/
+__pycache__/
+*.py[cod]
+
+# Локальные настройки и секреты
+.env
+.env*.local
+backend/
+
+# Git и системные файлы
+.git/
+.gitignore
+.github/
+README.md
+.DS_Store
+*.pem
