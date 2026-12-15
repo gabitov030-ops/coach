@@ -5,7 +5,6 @@ import { useQueryClient } from '@tanstack/react-query'
 import { router, useLocalSearchParams } from 'expo-router'
 import { useEffect, useState } from 'react'
 import {
-  Alert,
   Pressable,
   StyleSheet,
   TextInput,
@@ -24,6 +23,7 @@ import {
   Screen,
 } from '@/components/ui'
 import { parseServerDateTime } from '@/lib/dates'
+import { confirmAction, showMessage } from '@/lib/dialogs'
 import { formatClock } from '@/lib/format'
 import {
   completeWorkoutSet,
@@ -311,7 +311,6 @@ export default function ActiveWorkoutScreen() {
 
       await saveWorkoutSetDraft(set.id, weight, reps)
       setAutosaveStatus('saved')
-      Alert.alert('Сохранено', 'Черновик подхода сохранён.')
     } catch (err) {
       setActionError(
         err instanceof Error ? err.message : 'Не удалось сохранить подход.',
@@ -386,14 +385,14 @@ export default function ActiveWorkoutScreen() {
       return
     }
 
-    Alert.alert(
-      'Завершить тренировку?',
-      `Выполнено ${completedSets} из ${totalSets} подходов. Тренировка сохранится в историю.`,
-      [
-        { text: 'Продолжить', style: 'cancel' },
-        { text: 'Завершить', onPress: () => void confirmFinish() },
-      ],
-    )
+    confirmAction({
+      title: 'Завершить тренировку?',
+      message: `Выполнено ${completedSets} из ${totalSets} подходов. Тренировка сохранится в историю.`,
+      confirmLabel: 'Завершить',
+      cancelLabel: 'Продолжить',
+      destructive: false,
+      onConfirm: () => confirmFinish(),
+    })
   }
 
   async function confirmFinish() {
@@ -418,7 +417,7 @@ export default function ActiveWorkoutScreen() {
       // Возвращаемся к тренировкам сразу, не дожидаясь нажатия в алерте.
       router.replace('/workouts')
 
-      Alert.alert(
+      showMessage(
         'Тренировка завершена!',
         `Время: ${result.duration_formatted}\nПодходов: ${completedSets} из ${totalSets}`,
       )

@@ -9,7 +9,6 @@ import {
 import { router } from 'expo-router'
 import { useState } from 'react'
 import {
-  Alert,
   Pressable,
   RefreshControl,
   View,
@@ -31,6 +30,7 @@ import {
   Sheet,
   TextField,
 } from '@/components/ui'
+import { confirmAction, showMessage } from '@/lib/dialogs'
 import { queryKeys } from '@/lib/query-keys'
 import {
   getActiveWorkoutSession,
@@ -227,7 +227,7 @@ export default function WorkoutsScreen() {
       })
     },
     onError: (error) => {
-      Alert.alert(
+      showMessage(
         'Не удалось удалить программу',
         error instanceof Error ? error.message : 'Попробуй ещё раз.',
       )
@@ -287,7 +287,7 @@ export default function WorkoutsScreen() {
       })
     },
     onError: (error) => {
-      Alert.alert(
+      showMessage(
         'Не удалось удалить день',
         error instanceof Error ? error.message : 'Попробуй ещё раз.',
       )
@@ -362,7 +362,7 @@ export default function WorkoutsScreen() {
       })
     },
     onError: (error) => {
-      Alert.alert(
+      showMessage(
         'Не удалось удалить упражнение',
         error instanceof Error ? error.message : 'Попробуй ещё раз.',
       )
@@ -385,7 +385,7 @@ export default function WorkoutsScreen() {
       })
     },
     onError: (error) => {
-      Alert.alert(
+      showMessage(
         'Не удалось начать тренировку',
         error instanceof Error ? error.message : 'Попробуй ещё раз.',
       )
@@ -423,48 +423,27 @@ export default function WorkoutsScreen() {
   }
 
   function confirmDeleteProgram(program: WorkoutProgram) {
-    Alert.alert(
-      'Удалить программу?',
-      `«${program.name}» и её тренировочные дни будут удалены.`,
-      [
-        { text: 'Отмена', style: 'cancel' },
-        {
-          text: 'Удалить',
-          style: 'destructive',
-          onPress: () => deleteProgramMutation.mutate(program.id),
-        },
-      ],
-    )
+    confirmAction({
+      title: 'Удалить программу?',
+      message: `«${program.name}» и её тренировочные дни будут удалены.`,
+      onConfirm: () => deleteProgramMutation.mutate(program.id),
+    })
   }
 
   function confirmDeleteDay(day: WorkoutDay) {
-    Alert.alert(
-      'Удалить тренировочный день?',
-      `«${day.name}» и все упражнения внутри будут удалены.`,
-      [
-        { text: 'Отмена', style: 'cancel' },
-        {
-          text: 'Удалить',
-          style: 'destructive',
-          onPress: () => deleteDayMutation.mutate(day.id),
-        },
-      ],
-    )
+    confirmAction({
+      title: 'Удалить тренировочный день?',
+      message: `«${day.name}» и все упражнения внутри будут удалены.`,
+      onConfirm: () => deleteDayMutation.mutate(day.id),
+    })
   }
 
   function confirmDeleteExercise(exercise: WorkoutExercise) {
-    Alert.alert(
-      'Удалить упражнение?',
-      `«${exercise.name}» больше не будет в этом дне. История тренировок сохранится.`,
-      [
-        { text: 'Отмена', style: 'cancel' },
-        {
-          text: 'Удалить',
-          style: 'destructive',
-          onPress: () => deleteExerciseMutation.mutate(exercise.id),
-        },
-      ],
-    )
+    confirmAction({
+      title: 'Удалить упражнение?',
+      message: `«${exercise.name}» больше не будет в этом дне. История тренировок сохранится.`,
+      onConfirm: () => deleteExerciseMutation.mutate(exercise.id),
+    })
   }
 
   function goBack() {

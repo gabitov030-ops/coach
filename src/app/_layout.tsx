@@ -15,6 +15,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context'
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon'
 import AuthScreen from '@/components/auth-screen'
+import { OfflineBanner } from '@/components/offline-banner'
 import { AppText } from '@/components/ui'
 import { WorkoutReminderSync } from '@/components/workout-reminder-sync'
 import {
@@ -116,6 +117,7 @@ export default function RootLayout() {
         <QueryClientProvider client={queryClient}>
           <AuthProvider>
             <RootNavigator />
+            <OfflineBanner />
           </AuthProvider>
         </QueryClientProvider>
       </ThemeProvider>

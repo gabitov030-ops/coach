@@ -9,7 +9,6 @@ import {
 import { useRouter } from 'expo-router'
 import { useMemo, useState } from 'react'
 import {
-  Alert,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -22,6 +21,7 @@ import {
   Button,
   Card,
   EmptyState,
+  ErrorState,
   IconButton,
   LoadingState,
   Screen,
@@ -41,6 +41,7 @@ import {
   formatWeekdayDate,
   pluralize,
 } from '@/lib/format'
+import { confirmAction, showMessage } from '@/lib/dialogs'
 import { queryKeys } from '@/lib/query-keys'
 import {
   createCalendarEvent,
@@ -136,7 +137,7 @@ export default function CalendarScreen() {
       })
     },
     onError: (error) => {
-      Alert.alert(
+      showMessage(
         'Не удалось начать тренировку',
         error instanceof Error ? error.message : 'Попробуй ещё раз.',
       )
@@ -174,7 +175,7 @@ export default function CalendarScreen() {
       })
     },
     onError: (error) => {
-      Alert.alert(
+      showMessage(
         'Не удалось сохранить',
         error instanceof Error ? error.message : 'Попробуй ещё раз.',
       )
@@ -188,7 +189,7 @@ export default function CalendarScreen() {
       await queryClient.invalidateQueries({ queryKey: ['calendar'] })
     },
     onError: (error) => {
-      Alert.alert(
+      showMessage(
         'Не удалось удалить',
         error instanceof Error ? error.message : 'Попробуй ещё раз.',
       )
@@ -249,20 +250,13 @@ export default function CalendarScreen() {
   }
 
   function confirmDelete(event: CalendarEvent) {
-    Alert.alert(
-      'Удалить из календаря?',
-      `${event.day_name ?? 'Тренировка'} · ${formatDate(
+    confirmAction({
+      title: 'Удалить из календаря?',
+      message: `${event.day_name ?? 'Тренировка'} · ${formatDate(
         event.scheduled_date,
       )}`,
-      [
-        { text: 'Отмена', style: 'cancel' },
-        {
-          text: 'Удалить',
-          style: 'destructive',
-          onPress: () => deleteMutation.mutate(event.id),
-        },
-      ],
-    )
+      onConfirm: () => deleteMutation.mutate(event.id),
+    })
   }
 
   async function handleRefresh() {
@@ -459,6 +453,15 @@ export default function CalendarScreen() {
       {eventsQuery.isPending ? (
         <Card>
           <LoadingState compact />
+        </Card>
+      ) : eventsQuery.isError ? (
+        <Card>
+          <ErrorState
+            compact
+            title="Не удалось загрузить календарь"
+            description="Проверь подключение и попробуй снова."
+            onRetry={() => void eventsQuery.refetch()}
+          />
         </Card>
       ) : selectedEvents.length === 0 ? (
         <Card>

@@ -8,9 +8,9 @@ import {
 } from '@tanstack/react-query'
 import { Image } from 'expo-image'
 import * as ImagePicker from 'expo-image-picker'
+import Constants from 'expo-constants'
 import { useEffect, useState } from 'react'
 import {
-  Alert,
   Pressable,
   RefreshControl,
   Switch,
@@ -36,6 +36,7 @@ import {
 import { resolveMediaUrl } from '@/config/api'
 import { useAuth } from '@/contexts/auth-context'
 import { addDays, todayApiDate } from '@/lib/dates'
+import { confirmAction, showMessage } from '@/lib/dialogs'
 import { getInitial } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import {
@@ -241,7 +242,7 @@ export default function ProfileScreen() {
       })
     },
     onError: (error) => {
-      Alert.alert(
+      showMessage(
         'Не удалось загрузить фото',
         error instanceof Error ? error.message : 'Попробуй другое изображение.',
       )
@@ -256,7 +257,7 @@ export default function ProfileScreen() {
       })
     },
     onError: (error) => {
-      Alert.alert(
+      showMessage(
         'Не удалось удалить фото',
         error instanceof Error ? error.message : 'Попробуй ещё раз.',
       )
@@ -284,10 +285,10 @@ export default function ProfileScreen() {
       setCurrentPassword('')
       setNewPassword('')
       setConfirmPassword('')
-      Alert.alert('Готово', 'Пароль обновлён.')
+      showMessage('Готово', 'Пароль обновлён.')
     },
     onError: (error) => {
-      Alert.alert(
+      showMessage(
         'Не удалось сменить пароль',
         error instanceof Error ? error.message : 'Попробуй ещё раз.',
       )
@@ -301,7 +302,7 @@ export default function ProfileScreen() {
       await signOut()
     },
     onError: (error) => {
-      Alert.alert(
+      showMessage(
         'Не удалось удалить аккаунт',
         error instanceof Error ? error.message : 'Проверь пароль.',
       )
@@ -325,7 +326,7 @@ export default function ProfileScreen() {
         await ImagePicker.requestMediaLibraryPermissionsAsync()
 
       if (!permission.granted) {
-        Alert.alert(
+        showMessage(
           'Нужен доступ к фото',
           'Разреши доступ к галерее в настройках устройства.',
         )
@@ -352,7 +353,7 @@ export default function ProfileScreen() {
         file: asset.file ?? null,
       })
     } catch (error) {
-      Alert.alert(
+      showMessage(
         'Не удалось выбрать фото',
         error instanceof Error ? error.message : 'Попробуй ещё раз.',
       )
@@ -360,14 +361,11 @@ export default function ProfileScreen() {
   }
 
   function confirmDeleteAvatar() {
-    Alert.alert('Удалить фото профиля?', 'Можно будет загрузить новое.', [
-      { text: 'Отмена', style: 'cancel' },
-      {
-        text: 'Удалить',
-        style: 'destructive',
-        onPress: () => deleteAvatarMutation.mutate(),
-      },
-    ])
+    confirmAction({
+      title: 'Удалить фото профиля?',
+      message: 'Можно будет загрузить новое.',
+      onConfirm: () => deleteAvatarMutation.mutate(),
+    })
   }
 
   async function handleToggleNotifications(next: boolean) {
@@ -375,7 +373,7 @@ export default function ProfileScreen() {
       const allowed = await requestNotificationPermission()
 
       if (!allowed) {
-        Alert.alert(
+        showMessage(
           'Уведомления запрещены',
           'Разреши уведомления Coach в настройках устройства.',
         )
@@ -389,41 +387,33 @@ export default function ProfileScreen() {
   }
 
   async function handleSignOut() {
-    Alert.alert('Выйти из аккаунта?', 'Потребуется снова войти в Coach.', [
-      { text: 'Отмена', style: 'cancel' },
-      {
-        text: 'Выйти',
-        style: 'destructive',
-        onPress: async () => {
-          setSigningOut(true)
-          try {
-            await signOut()
-          } finally {
-            setSigningOut(false)
-          }
-        },
+    confirmAction({
+      title: 'Выйти из аккаунта?',
+      message: 'Потребуется снова войти в Coach.',
+      confirmLabel: 'Выйти',
+      onConfirm: async () => {
+        setSigningOut(true)
+        try {
+          await signOut()
+        } finally {
+          setSigningOut(false)
+        }
       },
-    ])
+    })
   }
 
   function confirmDeleteAccount() {
     if (!deletePassword) {
-      Alert.alert('Введи пароль', 'Пароль нужен для подтверждения удаления.')
+      showMessage('Введи пароль', 'Пароль нужен для подтверждения удаления.')
       return
     }
 
-    Alert.alert(
-      'Удалить аккаунт навсегда?',
-      'Исчезнут профиль, тренировки, питание и календарь. Это действие нельзя отменить.',
-      [
-        { text: 'Отмена', style: 'cancel' },
-        {
-          text: 'Удалить',
-          style: 'destructive',
-          onPress: () => deleteAccountMutation.mutate(),
-        },
-      ],
-    )
+    confirmAction({
+      title: 'Удалить аккаунт навсегда?',
+      message:
+        'Исчезнут профиль, тренировки, питание и календарь. Это действие нельзя отменить.',
+      onConfirm: () => deleteAccountMutation.mutate(),
+    })
   }
 
   async function handleRefresh() {
@@ -437,6 +427,7 @@ export default function ProfileScreen() {
   }
 
   const nickname = user?.nickname || 'Пользователь Coach'
+  const appVersion = Constants.expoConfig?.version ?? '1.0.0'
 
   return (
     <Screen
@@ -720,11 +711,11 @@ export default function ProfileScreen() {
           <ListRow
             icon="information-circle-outline"
             title="О приложении"
-            subtitle="COACH MOBILE · версия 1.0"
+            subtitle={`COACH MOBILE · версия ${appVersion}`}
             onPress={() =>
-              Alert.alert(
+              showMessage(
                 'COACH',
-                'Train smarter. Become better.\n\nВерсия 1.0',
+                `Train smarter. Become better.\n\nВерсия ${appVersion}`,
               )
             }
           />

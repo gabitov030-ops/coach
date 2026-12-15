@@ -11,7 +11,6 @@ import {
 } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import {
-  Alert,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -40,6 +39,7 @@ import {
   parseApiDate,
   todayApiDate,
 } from '@/lib/dates'
+import { confirmAction, showMessage } from '@/lib/dialogs'
 import {
   formatDate,
   formatNumber,
@@ -250,7 +250,7 @@ export default function NutritionScreen() {
       await invalidateNutrition()
     },
     onError: (error) => {
-      Alert.alert(
+      showMessage(
         'Не удалось сохранить',
         error instanceof Error ? error.message : 'Попробуй ещё раз.',
       )
@@ -264,7 +264,7 @@ export default function NutritionScreen() {
       await invalidateNutrition()
     },
     onError: (error) => {
-      Alert.alert(
+      showMessage(
         'Не удалось удалить',
         error instanceof Error ? error.message : 'Попробуй ещё раз.',
       )
@@ -321,7 +321,7 @@ export default function NutritionScreen() {
       })
     },
     onError: (error) => {
-      Alert.alert(
+      showMessage(
         'Не удалось сохранить продукт',
         error instanceof Error ? error.message : 'Попробуй ещё раз.',
       )
@@ -336,7 +336,7 @@ export default function NutritionScreen() {
       })
     },
     onError: (error) => {
-      Alert.alert(
+      showMessage(
         'Не удалось удалить продукт',
         error instanceof Error ? error.message : 'Попробуй ещё раз.',
       )
@@ -356,7 +356,7 @@ export default function NutritionScreen() {
       await invalidateNutrition()
     },
     onError: (error) => {
-      Alert.alert(
+      showMessage(
         'Не удалось сохранить цели',
         error instanceof Error ? error.message : 'Попробуй ещё раз.',
       )
@@ -385,18 +385,11 @@ export default function NutritionScreen() {
   }
 
   function confirmDeleteEntry(entry: NutritionEntry) {
-    Alert.alert(
-      'Удалить запись?',
-      `${entry.food_name} · ${Math.round(entry.calories)} ккал`,
-      [
-        { text: 'Отмена', style: 'cancel' },
-        {
-          text: 'Удалить',
-          style: 'destructive',
-          onPress: () => deleteEntryMutation.mutate(entry.id),
-        },
-      ],
-    )
+    confirmAction({
+      title: 'Удалить запись?',
+      message: `${entry.food_name} · ${Math.round(entry.calories)} ккал`,
+      onConfirm: () => deleteEntryMutation.mutate(entry.id),
+    })
   }
 
   function openTargets() {
@@ -429,18 +422,11 @@ export default function NutritionScreen() {
   }
 
   function confirmDeleteFood(food: NutritionFood) {
-    Alert.alert(
-      'Удалить продукт?',
-      `${food.name} исчезнет из библиотеки, но останется в старых записях.`,
-      [
-        { text: 'Отмена', style: 'cancel' },
-        {
-          text: 'Удалить',
-          style: 'destructive',
-          onPress: () => deleteFoodMutation.mutate(food.id),
-        },
-      ],
-    )
+    confirmAction({
+      title: 'Удалить продукт?',
+      message: `${food.name} исчезнет из библиотеки, но останется в старых записях.`,
+      onConfirm: () => deleteFoodMutation.mutate(food.id),
+    })
   }
 
   async function handleRefresh() {

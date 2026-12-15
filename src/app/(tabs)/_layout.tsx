@@ -1,9 +1,9 @@
 
 import { useRouter } from 'expo-router'
 import { useEffect, useRef } from 'react'
-import { Alert } from 'react-native'
 
 import AppTabs from '@/components/app-tabs'
+import { confirmAction } from '@/lib/dialogs'
 import { getActiveWorkoutSession } from '@/services/sessions'
 
 // Навигация между основными вкладками Coach.
@@ -32,30 +32,22 @@ export default function TabsLayout() {
         }
 
         // Предлагаем пользователю продолжить тренировку.
-        Alert.alert(
-          'Незавершённая тренировка',
-          'У тебя осталась незавершённая тренировка. Хочешь продолжить её?',
-          [
-            {
-              text: 'Позже',
-              style: 'cancel',
-            },
-            {
-              text: 'Продолжить',
-              onPress: () => {
-                router.push({
-                  pathname: '/active-workout',
-                  params: {
-                    sessionId: String(activeSession.id),
-                  },
-                })
+        confirmAction({
+          title: 'Незавершённая тренировка',
+          message:
+            'У тебя осталась незавершённая тренировка. Хочешь продолжить её?',
+          confirmLabel: 'Продолжить',
+          cancelLabel: 'Позже',
+          destructive: false,
+          onConfirm: () => {
+            router.push({
+              pathname: '/active-workout',
+              params: {
+                sessionId: String(activeSession.id),
               },
-            },
-          ],
-          {
-            cancelable: true,
+            })
           },
-        )
+        })
       } catch (error) {
         console.warn(
           'Не удалось проверить активную тренировку:',

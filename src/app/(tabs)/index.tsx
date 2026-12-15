@@ -9,7 +9,6 @@ import {
 import { useRouter } from 'expo-router'
 import { useMemo, useState } from 'react'
 import {
-  Alert,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -30,6 +29,7 @@ import {
 } from '@/components/ui'
 import { useAuth } from '@/contexts/auth-context'
 import { addDays, startOfWeek, toApiDate, todayApiDate } from '@/lib/dates'
+import { showMessage } from '@/lib/dialogs'
 import {
   formatDate,
   formatDuration,
@@ -112,7 +112,7 @@ export default function HomeScreen() {
       })
     },
     onError: (error) => {
-      Alert.alert(
+      showMessage(
         'Не удалось начать тренировку',
         error instanceof Error ? error.message : 'Попробуй ещё раз.',
       )
