@@ -434,7 +434,7 @@ export default function ActiveWorkoutScreen() {
 
   if (isLoading) {
     return (
-      <Screen scroll={false}>
+      <Screen scroll={false} edges={['top', 'bottom']}>
         <LoadingState title="Загружаем тренировку…" />
       </Screen>
     )
@@ -442,7 +442,7 @@ export default function ActiveWorkoutScreen() {
 
   if (error || !data) {
     return (
-      <Screen scroll={false}>
+      <Screen scroll={false} edges={['top', 'bottom']}>
         <ErrorState
           title="Не удалось открыть тренировку"
           description={error || 'Данные тренировки не найдены.'}
@@ -453,7 +453,7 @@ export default function ActiveWorkoutScreen() {
   }
 
   return (
-    <Screen>
+    <Screen edges={['top', 'bottom']}>
       <View style={styles.header}>
         <IconButton
           icon="chevron-back"

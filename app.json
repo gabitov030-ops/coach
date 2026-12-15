@@ -10,7 +10,6 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.danil.coach",
-      "buildNumber": "1",
       "infoPlist": {
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
@@ -19,7 +18,6 @@
     },
     "android": {
       "package": "com.danil.coach",
-      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#150E24",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

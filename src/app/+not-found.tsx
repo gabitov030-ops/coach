@@ -11,7 +11,7 @@ export default function NotFoundScreen() {
   const theme = useTheme()
 
   return (
-    <Screen scroll={false}>
+    <Screen scroll={false} edges={['top', 'bottom']}>
       <View style={styles.container}>
         <View
           style={[

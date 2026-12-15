@@ -287,6 +287,7 @@ export default function CalendarScreen() {
 
   return (
     <Screen
+      edges={['top', 'bottom']}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
