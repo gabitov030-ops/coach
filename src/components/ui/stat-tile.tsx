@@ -28,6 +28,9 @@ export function StatTile({
 }: StatTileProps) {
   const theme = useTheme()
 
+  // Длинные значения («1 ч 05 мин») не помещаются в плитку при 26 px.
+  const isLongValue = value.length > 7
+
   const toneColor = {
     accent: theme.colors.accent,
     success: theme.colors.success,
@@ -69,7 +72,11 @@ export function StatTile({
       </AppText>
 
       <View style={styles.valueRow}>
-        <AppText variant="number" numberOfLines={1} style={styles.value}>
+        <AppText
+          variant="number"
+          numberOfLines={1}
+          style={[styles.value, isLongValue && styles.valueCompact]}
+        >
           {value}
         </AppText>
         {unit ? (
@@ -111,6 +118,9 @@ const styles = StyleSheet.create({
   },
   value: {
     fontSize: 26,
+  },
+  valueCompact: {
+    fontSize: 19,
   },
   unit: {
     marginBottom: 4,

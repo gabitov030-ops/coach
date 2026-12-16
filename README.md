@@ -179,6 +179,15 @@ https://github.com/gabitov030-ops/coach/releases
 
 Как установить сборку и как выпустить новую — `docs/ANDROID_RELEASE.md`.
 
+### Подготовка к Google Play
+
+- Лендинг: https://gabitov030-ops.github.io/coach/
+- Политика конфиденциальности: https://gabitov030-ops.github.io/coach/privacy.html
+- Тексты листинга и черновик Data Safety — `docs/PLAY_STORE_LISTING.md`
+- Скриншоты 1080×1920, feature graphic и иконка 512×512 — `docs/play-assets/`
+
+Страницы в `docs/` публикуются через GitHub Pages (ветка `main`, папка `/docs`).
+
 ## Деплой backend
 
 Backend задеплоен на Fly.io:

@@ -1,0 +1,101 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; padding: 0; }
+  .canvas {
+    width: 1024px;
+    height: 500px;
+    position: relative;
+    overflow: hidden;
+    background:
+      radial-gradient(900px 520px at 82% 18%, rgba(139, 92, 246, .55), transparent 62%),
+      radial-gradient(620px 420px at 12% 92%, rgba(76, 29, 149, .75), transparent 70%),
+      linear-gradient(135deg, #120a20 0%, #1b1030 48%, #2a1745 100%);
+    color: #f4efff;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    display: flex;
+    align-items: center;
+    padding: 0 72px;
+    box-sizing: border-box;
+  }
+  .rings {
+    position: absolute;
+    right: -90px;
+    top: 50%;
+    width: 520px;
+    height: 520px;
+    transform: translateY(-50%);
+  }
+  .ring {
+    position: absolute;
+    border-radius: 50%;
+    border: 2px solid rgba(167, 139, 250, .35);
+  }
+  .r1 { inset: 0; }
+  .r2 { inset: 56px; border-color: rgba(167, 139, 250, .28); }
+  .r3 { inset: 112px; border-color: rgba(167, 139, 250, .22); }
+  .r4 {
+    inset: 168px;
+    border: 0;
+    background: radial-gradient(circle at 35% 30%, #b39cff, #7c3aed 70%);
+    box-shadow: 0 24px 70px rgba(124, 58, 237, .55);
+  }
+  .content { position: relative; z-index: 2; max-width: 640px; }
+  .brand {
+    font-size: 15px;
+    letter-spacing: .38em;
+    text-transform: uppercase;
+    color: #c4b5fd;
+    margin-bottom: 18px;
+  }
+  h1 {
+    margin: 0;
+    font-size: 96px;
+    line-height: .92;
+    letter-spacing: -.02em;
+    font-weight: 800;
+  }
+  .sub {
+    margin-top: 20px;
+    font-size: 25px;
+    color: #d9cffb;
+    letter-spacing: .01em;
+  }
+  .badges {
+    margin-top: 34px;
+    display: flex;
+    gap: 12px;
+  }
+  .badge {
+    padding: 10px 16px;
+    border-radius: 999px;
+    background: rgba(167, 139, 250, .14);
+    border: 1px solid rgba(167, 139, 250, .35);
+    color: #e3d9ff;
+    font-size: 16px;
+  }
+</style>
+</head>
+<body>
+<div class="canvas">
+  <div class="rings">
+    <div class="ring r1"></div>
+    <div class="ring r2"></div>
+    <div class="ring r3"></div>
+    <div class="ring r4"></div>
+  </div>
+  <div class="content">
+    <div class="brand">Coach</div>
+    <h1>Тренируйся.<br>Питайся.<br>Расти.</h1>
+    <div class="sub">Дневник тренировок, калорий и прогресса</div>
+    <div class="badges">
+      <div class="badge">Серия недель</div>
+      <div class="badge">Достижения</div>
+      <div class="badge">Без рекламы</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

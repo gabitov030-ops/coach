@@ -474,6 +474,15 @@ export default function HomeScreen() {
       )
     }
 
+    // Длительность разбиваем на число и единицу, чтобы «1 ч 05 мин»
+    // не обрезалось в узкой колонке.
+    const durationParts = formatDuration(
+      stats.total_duration_seconds,
+    ).split(' ')
+    const durationValue =
+      durationParts.length === 2 ? durationParts[0] : durationParts.join(' ')
+    const durationSuffix = durationParts.length === 2 ? durationParts[1] : ''
+
     const metrics = [
       {
         label: 'Тренировки',
@@ -491,8 +500,8 @@ export default function HomeScreen() {
       },
       {
         label: 'Время',
-        value: formatDuration(stats.total_duration_seconds),
-        suffix: '',
+        value: durationValue,
+        suffix: durationSuffix,
       },
     ]
 
@@ -526,7 +535,15 @@ export default function HomeScreen() {
               </AppText>
 
               <View style={styles.metricValueRow}>
-                <AppText variant="heading" numberOfLines={1}>
+                <AppText
+                  variant="heading"
+                  numberOfLines={1}
+                  style={[
+                    styles.metricValue,
+                    metric.value.length + metric.suffix.length > 7 &&
+                      styles.metricValueCompact,
+                  ]}
+                >
                   {metric.value}
                 </AppText>
                 {metric.suffix ? (
@@ -992,6 +1009,12 @@ const useStyles = makeStyles((theme) => ({
     flexDirection: 'row',
     alignItems: 'flex-end',
     gap: 4,
+  },
+  metricValue: {
+    flexShrink: 1,
+  },
+  metricValueCompact: {
+    fontSize: 16,
   },
   unit: {
     marginBottom: 4,
