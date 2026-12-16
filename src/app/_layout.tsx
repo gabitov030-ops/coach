@@ -99,6 +99,8 @@ function RootNavigator() {
               options={{ gestureEnabled: false }}
             />
             <Stack.Screen name="calendar" />
+            <Stack.Screen name="achievements" />
+            <Stack.Screen name="workout-summary" />
           </Stack>
         </>
       )}

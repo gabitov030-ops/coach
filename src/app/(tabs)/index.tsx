@@ -42,12 +42,15 @@ import {
   pluralize,
 } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
+import { shareText } from '@/lib/share'
 import { getCalendarEvents, type CalendarEvent } from '@/services/calendar'
+import { getMotivation } from '@/services/motivation'
 import { getNutritionDay } from '@/services/nutrition'
 import {
   getActiveWorkoutSession,
   getRecentWorkoutSessions,
   startWorkoutSession,
+  type WorkoutHistoryItem,
 } from '@/services/sessions'
 import { getStatistics } from '@/services/statistics'
 import { makeStyles, useTheme, useThemeSettings } from '@/theme'
@@ -92,6 +95,11 @@ export default function HomeScreen() {
   const calendarQuery = useQuery({
     queryKey: queryKeys.calendar.range(today, weekEnd),
     queryFn: () => getCalendarEvents(today, weekEnd),
+  })
+
+  const motivationQuery = useQuery({
+    queryKey: queryKeys.motivation.overview,
+    queryFn: getMotivation,
   })
 
   const startMutation = useMutation({
@@ -162,6 +170,158 @@ export default function HomeScreen() {
       programId: event.program_id,
       dayId: event.day_id,
     })
+  }
+
+  async function handleShareSession(session: WorkoutHistoryItem) {
+    const message = [
+      'COACH · тренировка',
+      `${session.day_name ?? 'Тренировка'}${
+        session.program_name ? ` · ${session.program_name}` : ''
+      }`,
+      `${formatRelativeDate(
+        session.started_at.slice(0, 10),
+      )} · ${formatDuration(session.duration_seconds)}`,
+      session.completed_sets
+        ? `Подходов: ${session.completed_sets}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n')
+
+    const result = await shareText('Моя тренировка в Coach', message)
+
+    if (result === 'copied') {
+      showMessage(
+        'Скопировано',
+        'Описание тренировки скопировано в буфер обмена.',
+      )
+    }
+
+    if (result === 'failed') {
+      showMessage('Не удалось поделиться', 'Попробуй ещё раз чуть позже.')
+    }
+  }
+
+  function renderMotivation() {
+    const motivation = motivationQuery.data
+
+    if (!motivation) {
+      return null
+    }
+
+    const unlockedCount = motivation.achievements.filter(
+      (achievement) => achievement.unlocked,
+    ).length
+
+    const nextAchievement =
+      motivation.achievements.find(
+        (achievement) => !achievement.unlocked,
+      ) ?? null
+
+    const weekLetters = ['П', 'В', 'С', 'Ч', 'П', 'С', 'В']
+
+    return (
+      <Card
+        style={styles.motivationCard}
+        onPress={() => router.push('/achievements')}
+        accessibilityLabel="Открыть достижения и серию"
+      >
+        <View style={styles.motivationTop}>
+          <View style={styles.motivationFlame}>
+            <Ionicons
+              name="flame"
+              size={22}
+              color={theme.colors.warning}
+            />
+          </View>
+
+          <View style={styles.flex}>
+            <AppText variant="overline" tone="muted">
+              СЕРИЯ
+            </AppText>
+
+            <AppText variant="subtitle" numberOfLines={1}>
+              {motivation.current_streak_weeks > 0
+                ? `${motivation.current_streak_weeks} ${pluralize(
+                    motivation.current_streak_weeks,
+                    ['неделя', 'недели', 'недель'],
+                  )} подряд`
+                : 'Начни новую серию'}
+            </AppText>
+          </View>
+
+          <Badge
+            label={`${unlockedCount}/${motivation.achievements.length}`}
+            tone="accent"
+          />
+
+          <Ionicons
+            name="chevron-forward"
+            size={18}
+            color={theme.colors.textMuted}
+          />
+        </View>
+
+        <View style={styles.miniWeek}>
+          {motivation.week.days.map((day, index) => (
+            <View key={day.date} style={styles.miniWeekDay}>
+              <AppText variant="caption" tone="muted">
+                {weekLetters[index]}
+              </AppText>
+
+              <View
+                style={[
+                  styles.miniDot,
+                  {
+                    backgroundColor:
+                      day.workouts > 0
+                        ? theme.colors.accent
+                        : 'transparent',
+                    borderColor: day.is_today
+                      ? theme.colors.warning
+                      : theme.colors.borderStrong,
+                    borderWidth: day.is_today ? 2 : 1,
+                  },
+                ]}
+              />
+            </View>
+          ))}
+        </View>
+
+        {nextAchievement ? (
+          <>
+            <View style={styles.motivationNextRow}>
+              <AppText
+                variant="caption"
+                tone="muted"
+                numberOfLines={1}
+                style={styles.flex}
+              >
+                До «{nextAchievement.title}»
+              </AppText>
+
+              <AppText variant="caption" tone="secondary">
+                {formatNumber(nextAchievement.progress)} /{' '}
+                {formatNumber(nextAchievement.target)}
+              </AppText>
+            </View>
+
+            <ProgressBar
+              value={
+                nextAchievement.target > 0
+                  ? nextAchievement.progress / nextAchievement.target
+                  : 0
+              }
+              height={6}
+            />
+          </>
+        ) : (
+          <AppText variant="caption" tone="success">
+            Все достижения получены. Ты легенда Coach!
+          </AppText>
+        )}
+      </Card>
+    )
   }
 
   function renderHero() {
@@ -582,6 +742,7 @@ export default function HomeScreen() {
       ) : null}
 
       {renderHero()}
+      {renderMotivation()}
       {renderWeekSummary()}
       {renderNutrition()}
 
@@ -621,38 +782,69 @@ export default function HomeScreen() {
                 ) : null}
 
                 <View style={styles.sessionRow}>
-                  <View
-                    style={[
-                      styles.sessionIcon,
-                      { backgroundColor: theme.colors.accentSoft },
+                  <Pressable
+                    onPress={() =>
+                      router.push({
+                        pathname: '/workout-summary',
+                        params: { sessionId: String(session.id) },
+                      })
+                    }
+                    accessibilityRole="button"
+                    accessibilityLabel={`Открыть итоги тренировки ${
+                      session.day_name ?? ''
+                    }`}
+                    style={({ pressed }) => [
+                      styles.sessionMain,
+                      pressed && { opacity: 0.7 },
                     ]}
                   >
-                    <Ionicons
-                      name="checkmark-done"
-                      size={18}
-                      color={theme.colors.accent}
-                    />
-                  </View>
+                    <View
+                      style={[
+                        styles.sessionIcon,
+                        { backgroundColor: theme.colors.accentSoft },
+                      ]}
+                    >
+                      <Ionicons
+                        name="checkmark-done"
+                        size={18}
+                        color={theme.colors.accent}
+                      />
+                    </View>
 
-                  <View style={styles.flex}>
-                    <AppText variant="bodyStrong" numberOfLines={1}>
-                      {session.day_name ?? 'Тренировка'}
-                    </AppText>
+                    <View style={styles.flex}>
+                      <AppText variant="bodyStrong" numberOfLines={1}>
+                        {session.day_name ?? 'Тренировка'}
+                      </AppText>
 
-                    <AppText variant="caption" tone="muted" numberOfLines={1}>
-                      {formatRelativeDate(session.started_at.slice(0, 10))}
-                      {session.program_name
-                        ? ` · ${session.program_name}`
-                        : ''}
-                      {session.completed_sets
-                        ? ` · ${session.completed_sets} подходов`
-                        : ''}
-                    </AppText>
-                  </View>
+                      <AppText
+                        variant="caption"
+                        tone="muted"
+                        numberOfLines={1}
+                      >
+                        {formatRelativeDate(
+                          session.started_at.slice(0, 10),
+                        )}
+                        {session.program_name
+                          ? ` · ${session.program_name}`
+                          : ''}
+                        {session.completed_sets
+                          ? ` · ${session.completed_sets} подходов`
+                          : ''}
+                      </AppText>
+                    </View>
+                  </Pressable>
 
                   <AppText variant="caption" tone="secondary">
                     {formatDuration(session.duration_seconds)}
                   </AppText>
+
+                  <IconButton
+                    icon="share-outline"
+                    size="sm"
+                    variant="ghost"
+                    accessibilityLabel="Поделиться тренировкой"
+                    onPress={() => handleShareSession(session)}
+                  />
                 </View>
               </View>
             ))}
@@ -740,6 +932,43 @@ const useStyles = makeStyles((theme) => ({
     justifyContent: 'center',
     backgroundColor: theme.colors.accentSoft,
   },
+  motivationCard: {
+    gap: theme.spacing.md,
+    marginBottom: theme.spacing.lg,
+  },
+  motivationTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.md,
+  },
+  motivationFlame: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.colors.warningSoft,
+  },
+  miniWeek: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: theme.spacing.xs,
+  },
+  miniWeekDay: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 5,
+  },
+  miniDot: {
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+  },
+  motivationNextRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+  },
   weekCard: {
     gap: theme.spacing.lg,
     marginBottom: theme.spacing.lg,
@@ -813,6 +1042,12 @@ const useStyles = makeStyles((theme) => ({
     alignItems: 'center',
     gap: theme.spacing.md,
     paddingVertical: theme.spacing.sm,
+  },
+  sessionMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.md,
   },
   sessionIcon: {
     width: 38,

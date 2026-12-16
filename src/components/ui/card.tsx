@@ -13,6 +13,7 @@ type CardProps = {
   variant?: 'default' | 'elevated' | 'outline' | 'accent'
   padding?: 'none' | 'sm' | 'md' | 'lg'
   disabled?: boolean
+  accessibilityLabel?: string
 }
 
 export function Card({
@@ -22,6 +23,7 @@ export function Card({
   variant = 'default',
   padding = 'lg',
   disabled = false,
+  accessibilityLabel,
 }: CardProps) {
   const theme = useTheme()
 
@@ -79,6 +81,8 @@ export function Card({
     <Pressable
       onPress={onPress}
       disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       style={({ pressed }) => [
         pressed && { opacity: 0.85, transform: [{ scale: 0.995 }] },
         disabled && { opacity: 0.5 },

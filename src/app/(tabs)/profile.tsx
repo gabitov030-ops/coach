@@ -9,6 +9,7 @@ import {
 import { Image } from 'expo-image'
 import * as ImagePicker from 'expo-image-picker'
 import Constants from 'expo-constants'
+import { useRouter } from 'expo-router'
 import { useEffect, useState } from 'react'
 import {
   Pressable,
@@ -117,6 +118,7 @@ function parseNumber(value: string): number | null {
 export default function ProfileScreen() {
   const theme = useTheme()
   const styles = useStyles()
+  const router = useRouter()
   const queryClient = useQueryClient()
   const { user, signOut } = useAuth()
   const { mode, setMode } = useThemeSettings()
@@ -639,6 +641,19 @@ export default function ProfileScreen() {
           </View>
         </>
       ) : null}
+
+      <View style={styles.section}>
+        <SectionHeader title="Мотивация" />
+
+        <Card padding="sm">
+          <ListRow
+            icon="flame-outline"
+            title="Достижения"
+            subtitle="Серия недель и личные награды"
+            onPress={() => router.push('/achievements')}
+          />
+        </Card>
+      </View>
 
       <View style={styles.section}>
         <SectionHeader title="Внешний вид" />

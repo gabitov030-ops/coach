@@ -408,20 +408,26 @@ def get_workout_session(
         session = connection.execute(
             """
             SELECT
-                id,
-                program_id,
-                day_id,
-                started_at,
-                finished_at,
-                status,
+                ws.id,
+                ws.program_id,
+                ws.day_id,
+                ws.started_at,
+                ws.finished_at,
+                ws.status,
+                wp.name AS program_name,
+                wd.name AS day_name,
                 CAST(
                     (julianday(
-                        COALESCE(finished_at, CURRENT_TIMESTAMP)
-                    ) - julianday(started_at)) * 86400
+                        COALESCE(ws.finished_at, CURRENT_TIMESTAMP)
+                    ) - julianday(ws.started_at)) * 86400
                     AS INTEGER
                 ) AS duration_seconds
-            FROM workout_sessions
-            WHERE id = ? AND user_id = ?
+            FROM workout_sessions ws
+            LEFT JOIN workout_programs wp
+                ON wp.id = ws.program_id
+            LEFT JOIN workout_days wd
+                ON wd.id = ws.day_id
+            WHERE ws.id = ? AND ws.user_id = ?
             """,
             (session_id, user_id)
         ).fetchone()

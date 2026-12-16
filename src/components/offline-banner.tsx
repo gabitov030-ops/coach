@@ -53,6 +53,7 @@ export function OfflineBanner() {
   return (
     <Animated.View
       pointerEvents="none"
+      aria-hidden={online}
       accessibilityLiveRegion="polite"
       accessibilityElementsHidden={online}
       importantForAccessibility={online ? 'no-hide-descendants' : 'auto'}

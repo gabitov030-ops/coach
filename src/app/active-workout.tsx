@@ -23,7 +23,7 @@ import {
   Screen,
 } from '@/components/ui'
 import { parseServerDateTime } from '@/lib/dates'
-import { confirmAction, showMessage } from '@/lib/dialogs'
+import { confirmAction } from '@/lib/dialogs'
 import { formatClock } from '@/lib/format'
 import {
   completeWorkoutSet,
@@ -404,7 +404,7 @@ export default function ActiveWorkoutScreen() {
       setIsFinishing(true)
       setActionError('')
 
-      const result = await finishWorkoutSession(data.session.id)
+      await finishWorkoutSession(data.session.id)
 
       // После завершения обновляем все производные данные, иначе
       // главная, статистика и календарь какое-то время показывают старые цифры.
@@ -412,15 +412,14 @@ export default function ActiveWorkoutScreen() {
         queryClient.invalidateQueries({ queryKey: ['statistics'] }),
         queryClient.invalidateQueries({ queryKey: ['sessions'] }),
         queryClient.invalidateQueries({ queryKey: ['calendar'] }),
+        queryClient.invalidateQueries({ queryKey: ['motivation'] }),
       ])
 
-      // Возвращаемся к тренировкам сразу, не дожидаясь нажатия в алерте.
-      router.replace('/workouts')
-
-      showMessage(
-        'Тренировка завершена!',
-        `Время: ${result.duration_formatted}\nПодходов: ${completedSets} из ${totalSets}`,
-      )
+      // Показываем итоги: оттуда можно поделиться тренировкой.
+      router.replace({
+        pathname: '/workout-summary',
+        params: { sessionId: String(data.session.id) },
+      })
     } catch (err) {
       setActionError(
         err instanceof Error

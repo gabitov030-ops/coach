@@ -13,6 +13,7 @@ from training.profiles import router as profiles_router
 from training.workouts import router as workouts_router
 from history.sessions import router as sessions_router
 from history.statistics import router as statistics_router
+from history.motivation import router as motivation_router
 
 
 # Готовим базу и папку загрузок при старте приложения.
@@ -85,6 +86,12 @@ app.include_router(
     statistics_router,
     prefix="/training",
     tags=["Workout Statistics"]
+)
+
+app.include_router(
+    motivation_router,
+    prefix="/training",
+    tags=["Motivation"]
 )
 
 

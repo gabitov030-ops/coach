@@ -38,6 +38,8 @@ export type WorkoutSession = {
   finished_at: string | null
   status: WorkoutSessionStatus
   duration_seconds: number
+  program_name?: string | null
+  day_name?: string | null
 }
 
 export type WorkoutSessionDetails = {

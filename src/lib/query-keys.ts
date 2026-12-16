@@ -50,4 +50,7 @@ export const queryKeys = {
     range: (from: string, to: string) =>
       ['calendar', from, to] as const,
   },
+  motivation: {
+    overview: ['motivation'] as const,
+  },
 } as const

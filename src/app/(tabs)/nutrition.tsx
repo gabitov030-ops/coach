@@ -216,7 +216,10 @@ export default function NutritionScreen() {
     : null
 
   function invalidateNutrition() {
-    return queryClient.invalidateQueries({ queryKey: ['nutrition'] })
+    return Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['nutrition'] }),
+      queryClient.invalidateQueries({ queryKey: ['motivation'] }),
+    ])
   }
 
   const saveEntryMutation = useMutation({
