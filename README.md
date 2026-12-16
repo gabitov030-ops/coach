@@ -172,6 +172,13 @@ eas submit --platform ios
 на Android (`usesCleartextTraffic`) и iOS (`NSAllowsLocalNetworking`).
 Перед публикацией с HTTPS эти исключения можно убрать.
 
+### APK для тестировщиков
+
+Готовые APK публикуются в GitHub Releases:
+https://github.com/gabitov030-ops/coach/releases
+
+Как установить сборку и как выпустить новую — `docs/ANDROID_RELEASE.md`.
+
 ## Деплой backend
 
 Backend задеплоен на Fly.io:
