@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   mobile:
-    name: Mobile вЂ” С‚РёРїС‹, Р»РёРЅС‚ Рё web-СЃР±РѕСЂРєР°
+    name: Mobile — типы, линт, тесты и web-сборка
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -26,23 +26,26 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Р—Р°РІРёСЃРёРјРѕСЃС‚Рё
+      - name: Зависимости
         run: npm ci
 
-      - name: РўРёРїС‹
+      - name: Типы
         run: npm run typecheck
 
-      - name: Р›РёРЅС‚РµСЂ
+      - name: Линтер
         run: npm run lint
 
-      - name: Web-СЃР±РѕСЂРєР°
+      - name: Юнит-тесты
+        run: npm test
+
+      - name: Web-сборка
         run: npx expo export --platform web --output-dir dist-ci
         env:
           CI: "1"
           EXPO_PUBLIC_API_URL: http://127.0.0.1:8000
 
   backend:
-    name: Backend вЂ” РёРЅС‚РµРіСЂР°С†РёРѕРЅРЅС‹Рµ С‚РµСЃС‚С‹
+    name: Backend — интеграционные тесты
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -63,11 +66,11 @@ jobs:
             backend/requirements.txt
             backend/requirements-dev.txt
 
-      - name: Р—Р°РІРёСЃРёРјРѕСЃС‚Рё
+      - name: Зависимости
         run: |
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt -r backend/requirements-dev.txt
 
-      - name: РўРµСЃС‚С‹
+      - name: Тесты
         working-directory: backend
         run: python -m pytest
