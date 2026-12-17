@@ -40,6 +40,36 @@ export type ProgramPayload = {
   description?: string | null
 }
 
+export type ProgramTemplateLevel = 'beginner' | 'intermediate' | 'advanced'
+
+export type ProgramTemplateExercise = {
+  name: string
+  muscle_group: MuscleGroup
+  sets: number
+  reps: string
+  rest_seconds: number
+}
+
+export type ProgramTemplateDay = {
+  name: string
+  exercises: ProgramTemplateExercise[]
+}
+
+export type ProgramTemplate = {
+  id: string
+  title: string
+  description: string
+  level: ProgramTemplateLevel
+  days_per_week: number
+  days: ProgramTemplateDay[]
+}
+
+export type AppliedProgramTemplate = WorkoutProgram & {
+  template_id: string
+  days_count: number
+  exercises_count: number
+}
+
 export type DayPayload = {
   name: string
   day_order?: number
@@ -53,6 +83,20 @@ export type ExercisePayload = {
   weight: number | null
   rest_seconds: number
   exercise_order?: number
+}
+
+export async function getProgramTemplates(): Promise<ProgramTemplate[]> {
+  return api.get<ProgramTemplate[]>('/training/program-templates')
+}
+
+export async function applyProgramTemplate(
+  templateId: string,
+  payload: { name?: string } = {},
+): Promise<AppliedProgramTemplate> {
+  return api.post<AppliedProgramTemplate>(
+    `/training/program-templates/${encodeURIComponent(templateId)}/apply`,
+    payload,
+  )
 }
 
 export async function getWorkoutPrograms(): Promise<WorkoutProgram[]> {

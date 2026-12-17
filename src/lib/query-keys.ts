@@ -11,6 +11,9 @@ export const queryKeys = {
   measurements: {
     list: ['measurements'] as const,
   },
+  programTemplates: {
+    list: ['program-templates'] as const,
+  },
   programs: {
     list: ['programs'] as const,
     days: (programId: number) => ['programs', programId, 'days'] as const,

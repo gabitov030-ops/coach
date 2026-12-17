@@ -11,6 +11,7 @@ import { useState } from 'react'
 import {
   Pressable,
   RefreshControl,
+  StyleSheet,
   View,
 } from 'react-native'
 
@@ -31,18 +32,28 @@ import {
   TextField,
 } from '@/components/ui'
 import { confirmAction, showMessage } from '@/lib/dialogs'
+import { pluralize } from '@/lib/format'
+import {
+  estimateTemplateMinutes,
+  formatTemplateDuration,
+  formatTemplateExercisePlan,
+  formatTemplateLevel,
+  formatTemplateSummary,
+} from '@/lib/program-templates'
 import { queryKeys } from '@/lib/query-keys'
 import {
   getActiveWorkoutSession,
   startWorkoutSession,
 } from '@/services/sessions'
 import {
+  applyProgramTemplate,
   createWorkoutDay,
   createWorkoutExercise,
   createWorkoutProgram,
   deleteWorkoutDay,
   deleteWorkoutExercise,
   deleteWorkoutProgram,
+  getProgramTemplates,
   getWorkoutDays,
   getWorkoutExercises,
   getWorkoutPrograms,
@@ -51,6 +62,7 @@ import {
   updateWorkoutProgram,
   type ExercisePayload,
   type MuscleGroup,
+  type ProgramTemplate,
   type WorkoutDay,
   type WorkoutExercise,
   type WorkoutProgram,
@@ -127,11 +139,23 @@ export default function WorkoutsScreen() {
   const [exerciseWeight, setExerciseWeight] = useState('')
   const [exerciseRest, setExerciseRest] = useState('120')
 
+  // Шаблоны программ.
+  const [templateSheet, setTemplateSheet] = useState(false)
+  const [selectedTemplate, setSelectedTemplate] =
+    useState<ProgramTemplate | null>(null)
+  const [templateName, setTemplateName] = useState('')
+  const [templateError, setTemplateError] = useState('')
+
   const [formError, setFormError] = useState('')
 
   const programsQuery = useQuery({
     queryKey: queryKeys.programs.list,
     queryFn: getWorkoutPrograms,
+  })
+
+  const templatesQuery = useQuery({
+    queryKey: queryKeys.programTemplates.list,
+    queryFn: getProgramTemplates,
   })
 
   const activeQuery = useQuery({
@@ -152,6 +176,7 @@ export default function WorkoutsScreen() {
   })
 
   const programs = programsQuery.data ?? []
+  const templates = templatesQuery.data ?? []
   const days = daysQuery.data ?? []
   const exercises = exercisesQuery.data ?? []
 
@@ -207,6 +232,53 @@ export default function WorkoutsScreen() {
         error instanceof Error
           ? error.message
           : 'Не удалось сохранить программу.',
+      )
+    },
+  })
+
+  const applyTemplateMutation = useMutation({
+    mutationFn: async () => {
+      if (!selectedTemplate) {
+        throw new Error('Сначала выбери шаблон.')
+      }
+
+      const name = templateName.trim()
+
+      if (!name) {
+        throw new Error('Введи название программы.')
+      }
+
+      return applyProgramTemplate(selectedTemplate.id, { name })
+    },
+    onSuccess: async (created) => {
+      setTemplateSheet(false)
+      setSelectedTemplate(null)
+      setSelectedDayId(null)
+
+      // Сразу показываем новую программу в списке, не дожидаясь refetch.
+      queryClient.setQueryData<WorkoutProgram[]>(
+        queryKeys.programs.list,
+        (current) => [
+          {
+            id: created.id,
+            name: created.name,
+            description: created.description,
+            created_at: created.created_at,
+          },
+          ...(current ?? []).filter((program) => program.id !== created.id),
+        ],
+      )
+      setSelectedProgramId(created.id)
+
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.programs.list,
+      })
+    },
+    onError: (error) => {
+      setTemplateError(
+        error instanceof Error
+          ? error.message
+          : 'Не удалось добавить шаблон.',
       )
     },
   })
@@ -422,6 +494,13 @@ export default function WorkoutsScreen() {
     setExerciseSheet(true)
   }
 
+  function openTemplate(template: ProgramTemplate) {
+    setSelectedTemplate(template)
+    setTemplateName(template.title)
+    setTemplateError('')
+    setTemplateSheet(true)
+  }
+
   function confirmDeleteProgram(program: WorkoutProgram) {
     confirmAction({
       title: 'Удалить программу?',
@@ -464,6 +543,9 @@ export default function WorkoutsScreen() {
     try {
       await queryClient.invalidateQueries({
         queryKey: queryKeys.programs.list,
+      })
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.programTemplates.list,
       })
       await queryClient.invalidateQueries({
         queryKey: queryKeys.sessions.active,
@@ -553,6 +635,7 @@ export default function WorkoutsScreen() {
       ) : null}
 
       {level === 'programs' ? (
+        <>
         <View style={styles.section}>
           <SectionHeader
             title="Мои программы"
@@ -626,6 +709,57 @@ export default function WorkoutsScreen() {
             </Card>
           )}
         </View>
+
+        <View style={styles.section}>
+          <SectionHeader
+            title="Шаблоны программ"
+            subtitle="Готовый план — добавь и настрой под себя"
+          />
+
+          {templatesQuery.isPending ? (
+            <Card>
+              <LoadingState compact title="Загружаем шаблоны…" />
+            </Card>
+          ) : templatesQuery.isError ? (
+            <Card>
+              <ErrorState
+                compact
+                title="Шаблоны недоступны"
+                description={templatesQuery.error?.message}
+                onRetry={() => templatesQuery.refetch()}
+              />
+            </Card>
+          ) : (
+            <>
+              <Card padding="sm">
+                {templates.map((template, index) => (
+                  <View key={template.id}>
+                    {index > 0 ? <Divider /> : null}
+
+                    <ListRow
+                      icon="albums-outline"
+                      title={template.title}
+                      subtitle={`${formatTemplateLevel(template.level)} · ${formatTemplateSummary(template)}`}
+                      onPress={() => openTemplate(template)}
+                      right={
+                        <Badge
+                          label={`≈ ${estimateTemplateMinutes(template)} мин`}
+                          tone="neutral"
+                        />
+                      }
+                    />
+                  </View>
+                ))}
+              </Card>
+
+              <AppText variant="caption" tone="muted">
+                Шаблон создаст отдельную программу: дни, упражнения и отдых
+                можно менять под себя.
+              </AppText>
+            </>
+          )}
+        </View>
+        </>
       ) : null}
 
       {level === 'days' && selectedProgram ? (
@@ -1074,6 +1208,93 @@ export default function WorkoutsScreen() {
           </AppText>
         ) : null}
       </Sheet>
+
+      {/* Превью шаблона программы */}
+      <Sheet
+        visible={templateSheet}
+        onClose={() => setTemplateSheet(false)}
+        title={selectedTemplate?.title}
+        subtitle={
+          selectedTemplate
+            ? `${formatTemplateLevel(selectedTemplate.level)} · ${formatTemplateDuration(selectedTemplate)}`
+            : undefined
+        }
+        footer={
+          <Button
+            label="Добавить в мои программы"
+            fullWidth
+            loading={applyTemplateMutation.isPending}
+            onPress={() => {
+              setTemplateError('')
+              applyTemplateMutation.mutate()
+            }}
+          />
+        }
+      >
+        {selectedTemplate ? (
+          <>
+            <AppText variant="body" tone="secondary">
+              {selectedTemplate.description}
+            </AppText>
+
+            <TextField
+              label="Название программы"
+              value={templateName}
+              onChangeText={setTemplateName}
+              placeholder="Например: Моя программа"
+              maxLength={100}
+            />
+
+            <View style={styles.templateDays}>
+              {selectedTemplate.days.map((day, dayIndex) => (
+                <Card
+                  key={`${day.name}-${dayIndex}`}
+                  variant="outline"
+                  style={styles.templateDayCard}
+                >
+                  <View style={styles.templateDayHeader}>
+                    <AppText variant="bodyStrong">{day.name}</AppText>
+                    <Badge
+                      label={`${day.exercises.length} ${pluralize(
+                        day.exercises.length,
+                        ['упражнение', 'упражнения', 'упражнений'],
+                      )}`}
+                      tone="neutral"
+                    />
+                  </View>
+
+                  {day.exercises.map((exercise, exerciseIndex) => (
+                    <View
+                      key={`${exercise.name}-${exerciseIndex}`}
+                      style={[
+                        styles.templateExercise,
+                        {
+                          borderTopColor: theme.colors.border,
+                        },
+                      ]}
+                    >
+                      <AppText variant="body">{exercise.name}</AppText>
+                      <AppText variant="caption" tone="muted">
+                        {formatTemplateExercisePlan(
+                          exercise.sets,
+                          exercise.reps,
+                          exercise.rest_seconds,
+                        )}
+                      </AppText>
+                    </View>
+                  ))}
+                </Card>
+              ))}
+            </View>
+
+            {templateError ? (
+              <AppText variant="caption" tone="danger">
+                {templateError}
+              </AppText>
+            ) : null}
+          </>
+        ) : null}
+      </Sheet>
     </Screen>
   )
 }
@@ -1170,5 +1391,22 @@ const useStyles = makeStyles((theme) => ({
   formGrid: {
     flexDirection: 'row',
     gap: theme.spacing.md,
+  },
+  templateDays: {
+    gap: theme.spacing.md,
+  },
+  templateDayCard: {
+    gap: theme.spacing.sm,
+  },
+  templateDayHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.sm,
+  },
+  templateExercise: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: theme.spacing.sm,
+    gap: 2,
   },
 }))

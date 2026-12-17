@@ -12,6 +12,7 @@ from training.users import router as users_router
 from training.profiles import router as profiles_router
 from training.measurements import router as measurements_router
 from training.workouts import router as workouts_router
+from training.templates import router as templates_router
 from history.sessions import router as sessions_router
 from history.statistics import router as statistics_router
 from history.motivation import router as motivation_router
@@ -81,6 +82,12 @@ app.include_router(
     workouts_router,
     prefix="/training",
     tags=["Workouts"]
+)
+
+app.include_router(
+    templates_router,
+    prefix="/training",
+    tags=["Program Templates"]
 )
 
 app.include_router(
