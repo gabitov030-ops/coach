@@ -101,7 +101,39 @@ def ensure_nutrition_tables(connection):
     )
 
 
+# Таблица замеров тела: вес и обхваты, один замер в день.
+def ensure_measurement_tables(connection):
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS body_measurements (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            measured_date TEXT NOT NULL,
+            weight REAL,
+            chest REAL,
+            waist REAL,
+            hips REAL,
+            neck REAL,
+            arm REAL,
+            thigh REAL,
+            note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (user_id, measured_date)
+        )
+        """
+    )
+
+    connection.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_body_measurements_user_date
+        ON body_measurements (user_id, measured_date)
+        """
+    )
+
+
 # Создаём все дополнительные таблицы разом.
 def ensure_optional_tables(connection):
     ensure_workout_calendar_table(connection)
     ensure_nutrition_tables(connection)
+    ensure_measurement_tables(connection)

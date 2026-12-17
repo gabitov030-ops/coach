@@ -38,6 +38,7 @@ TABLES = [
     "nutrition_entries",
     "nutrition_foods",
     "nutrition_targets",
+    "body_measurements",
     "workout_exercises",
     "workout_days",
     "workout_programs",

@@ -8,6 +8,9 @@ export const queryKeys = {
   profile: {
     details: ['profile'] as const,
   },
+  measurements: {
+    list: ['measurements'] as const,
+  },
   programs: {
     list: ['programs'] as const,
     days: (programId: number) => ['programs', programId, 'days'] as const,

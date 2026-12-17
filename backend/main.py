@@ -10,6 +10,7 @@ from training.database import get_connection, init_db
 from training.exercises import router as exercises_router
 from training.users import router as users_router
 from training.profiles import router as profiles_router
+from training.measurements import router as measurements_router
 from training.workouts import router as workouts_router
 from history.sessions import router as sessions_router
 from history.statistics import router as statistics_router
@@ -62,6 +63,12 @@ app.include_router(
     profiles_router,
     prefix="/users",
     tags=["Profiles"]
+)
+
+app.include_router(
+    measurements_router,
+    prefix="/users",
+    tags=["Measurements"]
 )
 
 app.include_router(

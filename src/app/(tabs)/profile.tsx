@@ -38,13 +38,19 @@ import { resolveMediaUrl } from '@/config/api'
 import { useAuth } from '@/contexts/auth-context'
 import { addDays, todayApiDate } from '@/lib/dates'
 import { confirmAction, showMessage } from '@/lib/dialogs'
-import { getInitial } from '@/lib/format'
+import { getInitial, formatDecimal, formatRelativeDate } from '@/lib/format'
+import {
+  formatSignedDelta,
+  getFieldDelta,
+  getLatestPoint,
+} from '@/lib/measurements'
 import { queryKeys } from '@/lib/query-keys'
 import {
   changePassword,
   deleteAccount,
 } from '@/services/auth'
 import { getCalendarEvents } from '@/services/calendar'
+import { getMeasurements } from '@/services/measurements'
 import {
   getNotificationsEnabled,
   requestNotificationPermission,
@@ -135,6 +141,16 @@ export default function ProfileScreen() {
     queryFn: () => getCalendarEvents(today, addDays(today, 30)),
     staleTime: 60_000,
   })
+
+  const measurementsQuery = useQuery({
+    queryKey: queryKeys.measurements.list,
+    queryFn: getMeasurements,
+    staleTime: 60_000,
+  })
+
+  const measurements = measurementsQuery.data ?? []
+  const latestWeight = getLatestPoint(measurements, 'weight')
+  const weightDelta = getFieldDelta(measurements, 'weight')
 
   const profile = profileQuery.data
 
@@ -641,6 +657,35 @@ export default function ProfileScreen() {
           </View>
         </>
       ) : null}
+
+      <View style={styles.section}>
+        <SectionHeader title="Вес и замеры" />
+
+        <Card padding="sm">
+          <ListRow
+            icon="scale-outline"
+            title={
+              latestWeight
+                ? `${formatDecimal(latestWeight.value)} кг`
+                : 'Добавить первый замер'
+            }
+            subtitle={
+              latestWeight
+                ? `Последний замер · ${formatRelativeDate(latestWeight.date)}`
+                : 'Вес, обхваты и динамика формы'
+            }
+            right={
+              weightDelta !== null ? (
+                <Badge
+                  label={`${formatSignedDelta(weightDelta)} кг`}
+                  tone="neutral"
+                />
+              ) : undefined
+            }
+            onPress={() => router.push('/measurements')}
+          />
+        </Card>
+      </View>
 
       <View style={styles.section}>
         <SectionHeader title="Мотивация" />

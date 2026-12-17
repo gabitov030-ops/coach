@@ -241,8 +241,15 @@ def delete_account(
         # Календарь и питание создаются при инициализации базы,
         # но на всякий случай используем общие функции схемы.
         from training.schema import (
+            ensure_measurement_tables,
             ensure_nutrition_tables,
             ensure_workout_calendar_table,
+        )
+
+        ensure_measurement_tables(connection)
+        connection.execute(
+            "DELETE FROM body_measurements WHERE user_id = ?",
+            (user_id,)
         )
 
         ensure_workout_calendar_table(connection)
