@@ -33,6 +33,10 @@ ALLOWED_IMAGE_TYPES = {
 MAX_AVATAR_SIZE = 5 * 1024 * 1024
 
 
+# Цель по тренировкам на неделю по умолчанию.
+DEFAULT_WEEKLY_WORKOUT_GOAL = 3
+
+
 class ProfileData(BaseModel):
     age: Optional[int] = Field(default=None, ge=14, le=100)
     height: Optional[float] = Field(default=None, gt=0, le=250)
@@ -46,6 +50,7 @@ class ProfileData(BaseModel):
         pattern="^(muscle_gain|weight_loss|maintenance|productivity|custom)$"
     )
     custom_goal: Optional[str] = None
+    weekly_workout_goal: Optional[int] = Field(default=None, ge=1, le=7)
     timezone: str = "Europe/Moscow"
 
 
@@ -56,13 +61,26 @@ def create_or_update_profile(
     current_user: dict = Depends(get_current_user)
 ):
     with get_connection() as connection:
+        existing = connection.execute(
+            "SELECT weekly_workout_goal FROM profiles WHERE user_id = ?",
+            (current_user["id"],),
+        ).fetchone()
+
+        # Если клиент не прислал недельную цель, сохраняем прежнюю.
+        if profile.weekly_workout_goal is not None:
+            weekly_workout_goal = profile.weekly_workout_goal
+        elif existing is not None and existing["weekly_workout_goal"]:
+            weekly_workout_goal = existing["weekly_workout_goal"]
+        else:
+            weekly_workout_goal = DEFAULT_WEEKLY_WORKOUT_GOAL
+
         connection.execute(
             """
             INSERT INTO profiles (
                 user_id, age, height, weight, sex, goal,
-                custom_goal, timezone
+                custom_goal, weekly_workout_goal, timezone
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id) DO UPDATE SET
                 age = excluded.age,
                 height = excluded.height,
@@ -70,6 +88,7 @@ def create_or_update_profile(
                 sex = excluded.sex,
                 goal = excluded.goal,
                 custom_goal = excluded.custom_goal,
+                weekly_workout_goal = excluded.weekly_workout_goal,
                 timezone = excluded.timezone
             """,
             (
@@ -80,13 +99,17 @@ def create_or_update_profile(
                 profile.sex,
                 profile.goal,
                 profile.custom_goal,
+                weekly_workout_goal,
                 profile.timezone
             )
         )
 
+    saved = profile.model_dump()
+    saved["weekly_workout_goal"] = weekly_workout_goal
+
     return {
         "message": "Profile saved successfully",
-        "profile": profile
+        "profile": saved
     }
 
 
@@ -110,11 +133,17 @@ def get_profile(
             "sex": None,
             "goal": "muscle_gain",
             "custom_goal": None,
+            "weekly_workout_goal": DEFAULT_WEEKLY_WORKOUT_GOAL,
             "timezone": "Europe/Moscow",
             "avatar_url": None
         }
 
-    return dict(profile)
+    result = dict(profile)
+    result["weekly_workout_goal"] = (
+        result.get("weekly_workout_goal") or DEFAULT_WEEKLY_WORKOUT_GOAL
+    )
+
+    return result
 
 
 # Загружаем аватар пользователя.

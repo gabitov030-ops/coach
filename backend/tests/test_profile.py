@@ -46,11 +46,48 @@ def test_profile_can_be_saved_and_read(client, account):
 def test_profile_validates_values(client, account):
     response = client.post(
         "/users/profile",
-        json={"age": 10, "height": 300, "weight": -5},
+        json={"age": 10, "height": 300, "weight": -5, "weekly_workout_goal": 9},
         headers=account["headers"],
     )
 
     assert response.status_code == 422
+
+
+def test_weekly_workout_goal_is_saved_and_validated(client, account):
+    headers = account["headers"]
+
+    assert client.get("/users/profile", headers=headers).json()[
+        "weekly_workout_goal"
+    ] == 3
+
+    saved = client.post(
+        "/users/profile",
+        json={"goal": "muscle_gain", "weekly_workout_goal": 5},
+        headers=headers,
+    )
+    assert saved.status_code == 200
+    assert saved.json()["profile"]["weekly_workout_goal"] == 5
+    assert client.get("/users/profile", headers=headers).json()[
+        "weekly_workout_goal"
+    ] == 5
+
+    # Сохранение профиля без поля не сбрасывает выбранную цель.
+    client.post(
+        "/users/profile",
+        json={"age": 30, "goal": "maintenance"},
+        headers=headers,
+    )
+    profile = client.get("/users/profile", headers=headers).json()
+    assert profile["weekly_workout_goal"] == 5
+    assert profile["age"] == 30
+
+    for invalid in (0, 8):
+        response = client.post(
+            "/users/profile",
+            json={"weekly_workout_goal": invalid},
+            headers=headers,
+        )
+        assert response.status_code == 422
 
 
 def test_avatar_upload_and_delete(client, account):

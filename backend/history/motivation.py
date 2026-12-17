@@ -300,6 +300,16 @@ def get_motivation(current_user: dict = Depends(get_current_user)):
     with get_connection() as connection:
         sessions = get_completed_sessions(connection, user_id)
         nutrition_dates = get_nutrition_dates(connection, user_id)
+        profile = connection.execute(
+            "SELECT weekly_workout_goal FROM profiles WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+
+    weekly_target = (
+        profile["weekly_workout_goal"]
+        if profile is not None and profile["weekly_workout_goal"]
+        else 3
+    )
 
     workout_dates = [
         date.fromisoformat(session["workout_date"])
@@ -380,11 +390,23 @@ def get_motivation(current_user: dict = Depends(get_current_user)):
         })
 
     last_workout_date = sessions[-1]["workout_date"] if sessions else None
+    completed_this_week = len(week_rows)
 
     return {
         "current_streak_weeks": current_streak,
         "longest_streak_weeks": longest_streak,
-        "this_week_workouts": len(week_rows),
+        "this_week_workouts": completed_this_week,
+        "weekly_goal": {
+            "target": weekly_target,
+            "completed": completed_this_week,
+            "remaining": max(weekly_target - completed_this_week, 0),
+            "progress": round(
+                min(completed_this_week / weekly_target, 1),
+                4,
+            ),
+            "is_reached": completed_this_week >= weekly_target,
+            "days_left": 7 - today.weekday(),
+        },
         "total_workouts": len(sessions),
         "total_volume_kg": total_volume,
         "total_sets": total_sets,

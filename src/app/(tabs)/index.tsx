@@ -43,6 +43,7 @@ import {
 } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { shareText } from '@/lib/share'
+import { formatWeeklyGoalProgress } from '@/lib/weekly-goal'
 import { getCalendarEvents, type CalendarEvent } from '@/services/calendar'
 import { getMotivation } from '@/services/motivation'
 import { getNutritionDay } from '@/services/nutrition'
@@ -286,6 +287,38 @@ export default function HomeScreen() {
               />
             </View>
           ))}
+        </View>
+
+        <View
+          style={[
+            styles.weeklyGoal,
+            { borderTopColor: theme.colors.border },
+          ]}
+        >
+          <View style={styles.weeklyGoalHeader}>
+            <AppText variant="caption" tone="secondary">
+              Цель недели
+            </AppText>
+
+            <AppText
+              variant="caption"
+              tone={
+                motivation.weekly_goal.is_reached ? 'success' : 'accent'
+              }
+            >
+              {formatWeeklyGoalProgress(motivation.weekly_goal)}
+            </AppText>
+          </View>
+
+          <ProgressBar
+            value={motivation.weekly_goal.progress}
+            height={6}
+            color={
+              motivation.weekly_goal.is_reached
+                ? theme.colors.success
+                : theme.colors.accent
+            }
+          />
         </View>
 
         {nextAchievement ? (
@@ -980,6 +1013,17 @@ const useStyles = makeStyles((theme) => ({
     width: 11,
     height: 11,
     borderRadius: 6,
+  },
+  weeklyGoal: {
+    borderTopWidth: 1,
+    paddingTop: theme.spacing.md,
+    gap: theme.spacing.sm,
+  },
+  weeklyGoalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.sm,
   },
   motivationNextRow: {
     flexDirection: 'row',

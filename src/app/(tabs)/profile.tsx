@@ -40,6 +40,11 @@ import { addDays, todayApiDate } from '@/lib/dates'
 import { confirmAction, showMessage } from '@/lib/dialogs'
 import { getInitial, formatDecimal, formatRelativeDate } from '@/lib/format'
 import {
+  DEFAULT_WEEKLY_GOAL,
+  WEEKLY_GOAL_OPTIONS,
+  formatWeeklyGoalTarget,
+} from '@/lib/weekly-goal'
+import {
   formatSignedDelta,
   getFieldDelta,
   getLatestPoint,
@@ -162,6 +167,7 @@ export default function ProfileScreen() {
   const [sex, setSex] = useState<ProfileSex>(null)
   const [goal, setGoal] = useState<ProfileGoal>('muscle_gain')
   const [customGoal, setCustomGoal] = useState('')
+  const [weeklyGoal, setWeeklyGoal] = useState<number>(DEFAULT_WEEKLY_GOAL)
   const [formError, setFormError] = useState('')
 
   // Смена пароля.
@@ -236,6 +242,7 @@ export default function ProfileScreen() {
         sex,
         goal,
         custom_goal: goal === 'custom' ? customGoal.trim() : null,
+        weekly_workout_goal: weeklyGoal,
         timezone: profile?.timezone ?? 'Europe/Moscow',
       })
     },
@@ -243,6 +250,10 @@ export default function ProfileScreen() {
       setEditorVisible(false)
       await queryClient.invalidateQueries({
         queryKey: queryKeys.profile.details,
+      })
+      // Цель недели показывается на главной и в достижениях.
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.motivation.overview,
       })
     },
     onError: (error) => {
@@ -334,6 +345,7 @@ export default function ProfileScreen() {
     setSex(profile?.sex ?? null)
     setGoal(profile?.goal ?? 'muscle_gain')
     setCustomGoal(profile?.custom_goal ?? '')
+    setWeeklyGoal(profile?.weekly_workout_goal ?? DEFAULT_WEEKLY_GOAL)
     setFormError('')
     setEditorVisible(true)
   }
@@ -649,7 +661,9 @@ export default function ProfileScreen() {
                     {getGoalLabel(profile)}
                   </AppText>
                   <AppText variant="caption" tone="muted">
-                    Основной фокус тренировок в Coach
+                    {formatWeeklyGoalTarget(
+                      profile.weekly_workout_goal ?? DEFAULT_WEEKLY_GOAL,
+                    )}
                   </AppText>
                 </View>
               </View>
@@ -962,6 +976,52 @@ export default function ProfileScreen() {
           />
         ) : null}
 
+        <View style={styles.fieldBlock}>
+          <AppText variant="overline" tone="secondary">
+            ТРЕНИРОВОК В НЕДЕЛЮ
+          </AppText>
+
+          <View style={styles.choices}>
+            {WEEKLY_GOAL_OPTIONS.map((option) => {
+              const selected = weeklyGoal === option
+
+              return (
+                <Pressable
+                  key={option}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => setWeeklyGoal(option)}
+                  style={[
+                    styles.choice,
+                    styles.goalNumberChoice,
+                    {
+                      backgroundColor: selected
+                        ? theme.colors.accentSoft
+                        : theme.colors.input,
+                      borderColor: selected
+                        ? theme.colors.accent
+                        : theme.colors.border,
+                      borderRadius: theme.radii.pill,
+                    },
+                  ]}
+                >
+                  <AppText
+                    variant="label"
+                    tone={selected ? 'accent' : 'secondary'}
+                  >
+                    {option}
+                  </AppText>
+                </Pressable>
+              )
+            })}
+          </View>
+
+          <AppText variant="caption" tone="muted">
+            {formatWeeklyGoalTarget(weeklyGoal)} — прогресс виден на главной и
+            в достижениях.
+          </AppText>
+        </View>
+
         {formError ? (
           <View
             style={[
@@ -1174,6 +1234,10 @@ const useStyles = makeStyles((theme) => ({
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderWidth: 1,
+  },
+  goalNumberChoice: {
+    minWidth: 44,
+    alignItems: 'center',
   },
   formGrid: {
     flexDirection: 'row',

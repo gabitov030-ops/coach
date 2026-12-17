@@ -232,6 +232,72 @@ def test_nutrition_achievement(client, account):
     assert nutrition["unlocked_at"] == today.isoformat()
 
 
+def test_weekly_goal_starts_at_default_three(client, account):
+    data = client.get(
+        "/training/motivation",
+        headers=account["headers"],
+    ).json()
+
+    goal = data["weekly_goal"]
+
+    assert goal["target"] == 3
+    assert goal["completed"] == 0
+    assert goal["remaining"] == 3
+    assert goal["progress"] == 0
+    assert goal["is_reached"] is False
+    assert 1 <= goal["days_left"] <= 7
+
+
+def test_weekly_goal_counts_only_current_week(client, account, workout):
+    headers = account["headers"]
+    user_id = account["user"]["id"]
+
+    with get_connection() as connection:
+        for _ in range(3):
+            add_completed_session(connection, user_id, workout)
+        # Прошлая неделя в текущую цель не попадает.
+        add_completed_session(connection, user_id, workout, week_offset=1)
+
+    goal = client.get("/training/motivation", headers=headers).json()[
+        "weekly_goal"
+    ]
+
+    assert goal["target"] == 3
+    assert goal["completed"] == 3
+    assert goal["remaining"] == 0
+    assert goal["is_reached"] is True
+    assert goal["progress"] == 1
+
+    # Поднимаем цель до 5: 3 из 5 и прогресс 0.6.
+    client.post(
+        "/users/profile",
+        json={"weekly_workout_goal": 5},
+        headers=headers,
+    )
+    goal = client.get("/training/motivation", headers=headers).json()[
+        "weekly_goal"
+    ]
+    assert goal["target"] == 5
+    assert goal["completed"] == 3
+    assert goal["remaining"] == 2
+    assert goal["is_reached"] is False
+    assert goal["progress"] == 0.6
+
+    # Цель ниже числа выполненных тренировок: прогресс не больше 1.
+    client.post(
+        "/users/profile",
+        json={"weekly_workout_goal": 2},
+        headers=headers,
+    )
+    goal = client.get("/training/motivation", headers=headers).json()[
+        "weekly_goal"
+    ]
+    assert goal["target"] == 2
+    assert goal["remaining"] == 0
+    assert goal["is_reached"] is True
+    assert goal["progress"] == 1
+
+
 def test_motivation_requires_auth(client):
     response = client.get("/training/motivation")
 

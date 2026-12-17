@@ -18,6 +18,7 @@ export type CoachProfile = {
   sex: ProfileSex | null
   goal: ProfileGoal
   custom_goal: string | null
+  weekly_workout_goal: number
   timezone: string
   avatar_url: string | null
 }
@@ -29,6 +30,7 @@ export type SaveProfileData = {
   sex: ProfileSex | null
   goal: ProfileGoal
   custom_goal?: string | null
+  weekly_workout_goal?: number
   timezone?: string
 }
 

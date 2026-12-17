@@ -33,6 +33,10 @@ import {
 import { queryKeys } from '@/lib/query-keys'
 import { shareText } from '@/lib/share'
 import {
+  describeWeeklyGoal,
+  formatWeeklyGoalProgress,
+} from '@/lib/weekly-goal'
+import {
   getMotivation,
   type Achievement,
   type MotivationWeekDay,
@@ -226,12 +230,15 @@ export default function AchievementsScreen() {
       return
     }
 
+    const weeklyGoal = data.weekly_goal
+
     const message = [
       'COACH · мой прогресс',
       `Серия: ${data.current_streak_weeks} ${pluralize(
         data.current_streak_weeks,
         ['неделя', 'недели', 'недель'],
       )} подряд`,
+      `Цель недели: ${formatWeeklyGoalProgress(weeklyGoal)}`,
       `Тренировок: ${data.total_workouts}`,
       `Объём: ${formatNumber(Math.round(data.total_volume_kg))} кг`,
       `Достижений: ${unlocked.length} из ${achievements.length}`,
@@ -355,6 +362,47 @@ export default function AchievementsScreen() {
         </View>
 
         <WeekStrip days={data.week.days} />
+
+        <View
+          style={[
+            styles.weeklyGoal,
+            { borderTopColor: theme.colors.border },
+          ]}
+        >
+          <View style={styles.weeklyGoalHeader}>
+            <View style={styles.flex}>
+              <AppText variant="overline" tone="muted">
+                ЦЕЛЬ НЕДЕЛИ
+              </AppText>
+              <AppText variant="bodyStrong">
+                {formatWeeklyGoalProgress(data.weekly_goal)}
+              </AppText>
+            </View>
+
+            <Badge
+              label={
+                data.weekly_goal.is_reached
+                  ? 'Выполнено'
+                  : `Осталось ${data.weekly_goal.remaining}`
+              }
+              tone={data.weekly_goal.is_reached ? 'success' : 'accent'}
+            />
+          </View>
+
+          <ProgressBar
+            value={data.weekly_goal.progress}
+            height={8}
+            color={
+              data.weekly_goal.is_reached
+                ? theme.colors.success
+                : theme.colors.accent
+            }
+          />
+
+          <AppText variant="caption" tone="muted">
+            {describeWeeklyGoal(data.weekly_goal)}
+          </AppText>
+        </View>
 
         <AppText variant="caption" tone="secondary">
           {data.current_streak_weeks > 0
@@ -529,6 +577,16 @@ const useStyles = makeStyles((theme) => ({
     borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  weeklyGoal: {
+    borderTopWidth: 1,
+    paddingTop: theme.spacing.md,
+    gap: theme.spacing.sm,
+  },
+  weeklyGoalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.md,
   },
   statsGrid: {
     gap: theme.spacing.md,

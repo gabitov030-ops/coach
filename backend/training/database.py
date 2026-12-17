@@ -72,6 +72,7 @@ def init_db():
                 custom_goal TEXT,
                 timezone TEXT DEFAULT 'Europe/Moscow',
                 avatar_url TEXT,
+                weekly_workout_goal INTEGER NOT NULL DEFAULT 3,
                 FOREIGN KEY (user_id) REFERENCES users(id)
             )
         """)
@@ -97,6 +98,13 @@ def init_db():
             connection.execute("""
                 ALTER TABLE profiles
                 ADD COLUMN avatar_url TEXT
+            """)
+
+        # Добавляем недельную цель по тренировкам (по умолчанию 3 в неделю).
+        if "weekly_workout_goal" not in profile_column_names:
+            connection.execute("""
+                ALTER TABLE profiles
+                ADD COLUMN weekly_workout_goal INTEGER NOT NULL DEFAULT 3
             """)
 
         # Создаём таблицу тренировочных программ.
