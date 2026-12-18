@@ -51,12 +51,21 @@ TABLES = [
 
 @pytest.fixture(autouse=True)
 def clean_database(client):
-    # Каждый тест начинается с пустой базы.
+    # Каждый тест начинается с пустой базы и без файлов загрузок.
     with get_connection() as connection:
         for table in TABLES:
             connection.execute(f"DELETE FROM {table}")
 
         connection.execute("DELETE FROM sqlite_sequence")
+
+    from training.config import UPLOADS_DIR
+    from training.progress_photos import PROGRESS_DIR
+
+    for directory in (UPLOADS_DIR / "avatars", PROGRESS_DIR):
+        if directory.is_dir():
+            for path in directory.iterdir():
+                if path.is_file():
+                    path.unlink()
 
     yield
 

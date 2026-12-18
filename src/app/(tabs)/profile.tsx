@@ -804,6 +804,15 @@ export default function ProfileScreen() {
           <Divider />
 
           <ListRow
+            icon="archive-outline"
+            title="Экспорт и бэкап"
+            subtitle="Скачать данные или восстановить из архива"
+            onPress={() => router.push('/backup')}
+          />
+
+          <Divider />
+
+          <ListRow
             icon="information-circle-outline"
             title="О приложении"
             subtitle={`COACH MOBILE · версия ${appVersion}`}

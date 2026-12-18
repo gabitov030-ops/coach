@@ -361,6 +361,233 @@ export async function apiUploadFile<T>(
   return data as T
 }
 
+// Имя файла из заголовка Content-Disposition. Сервер присылает простой
+// ASCII-вариант filename="...", но поддерживаем и filename*=UTF-8''....
+function parseContentDispositionFileName(
+  header: string | null | undefined,
+): string | null {
+  if (!header) {
+    return null
+  }
+
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header)
+
+  if (encoded?.[1]) {
+    try {
+      return decodeURIComponent(encoded[1].trim().replace(/^"|"$/g, ''))
+    } catch {
+      // Ниже попробуем обычный filename.
+    }
+  }
+
+  const plain = /filename="?([^";]+)"?/i.exec(header)
+
+  if (!plain?.[1]) {
+    return null
+  }
+
+  return plain[1].trim().replace(/[\\/:*?"<>|]/g, '_')
+}
+
+function getHeaderValue(
+  headers: Record<string, string>,
+  name: string,
+): string | null {
+  const target = name.toLowerCase()
+
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === target) {
+      return value
+    }
+  }
+
+  return null
+}
+
+export type ApiDownloadedFile = {
+  fileName: string
+  /** Заполнено на web: содержимое файла для скачивания через ссылку. */
+  webBlob?: Blob
+  /** Заполнено на телефоне: локальный file:// URI для системного шаринга. */
+  nativeUri?: string
+}
+
+// Скачивание файла с авторизацией (экспорт бэкапа, CSV).
+// На web возвращаем Blob, на телефоне сохраняем во временную папку.
+export async function apiDownloadFile(
+  path: string,
+  options: {
+    fallbackFileName: string
+    timeoutMs?: number
+    accept?: string
+  },
+): Promise<ApiDownloadedFile> {
+  const { fallbackFileName, timeoutMs = 120_000, accept = '*/*' } = options
+  const token = await getAccessToken()
+  const headers: Record<string, string> = {
+    Accept: accept,
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  }
+
+  if (Platform.OS === 'web') {
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
+    let response: Response
+
+    try {
+      response = await fetch(`${API_BASE_URL}${path}`, {
+        method: 'GET',
+        headers,
+        signal: controller.signal,
+      })
+    } catch (error) {
+      if (controller.signal.aborted) {
+        throw new ApiError(TIMEOUT_ERROR_MESSAGE, 0, error)
+      }
+
+      throw new ApiError(NETWORK_ERROR_MESSAGE, 0, error)
+    } finally {
+      clearTimeout(timeoutId)
+    }
+
+    if (response.status === 401 && token) {
+      await clearAccessToken()
+      unauthorizedHandler?.()
+    }
+
+    if (!response.ok) {
+      const contentType = response.headers.get('content-type') ?? ''
+      let data: unknown = null
+
+      if (contentType.includes('application/json')) {
+        data = await response.json().catch(() => null)
+      } else {
+        const text = await response.text().catch(() => '')
+        data = text.length > 0 ? text : null
+      }
+
+      throw new ApiError(
+        extractErrorMessage(data, response.status),
+        response.status,
+        data,
+      )
+    }
+
+    const headerName = parseContentDispositionFileName(
+      response.headers.get('content-disposition'),
+    )
+
+    return {
+      fileName: headerName || fallbackFileName,
+      webBlob: await response.blob(),
+    }
+  }
+
+  // На web модуль не нужен, поэтому импортируем его только на телефоне.
+  const FileSystem: typeof ExpoFileSystem = await import(
+    'expo-file-system/legacy'
+  )
+
+  const directory = FileSystem.cacheDirectory
+
+  if (!directory) {
+    throw new ApiError('Недоступна временная папка устройства.', 0)
+  }
+
+  const localName = fallbackFileName.replace(/[\\/:*?"<>|]/g, '_')
+  const fileUri = `${directory}${localName}`
+
+  await FileSystem.deleteAsync(fileUri, { idempotent: true }).catch(
+    () => undefined,
+  )
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  try {
+    const result = await Promise.race([
+      FileSystem.downloadAsync(`${API_BASE_URL}${path}`, fileUri, {
+        headers,
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new ApiError(TIMEOUT_ERROR_MESSAGE, 0)),
+          timeoutMs,
+        )
+      }),
+    ])
+
+    if (result.status === 401 && token) {
+      await clearAccessToken()
+      unauthorizedHandler?.()
+    }
+
+    if (result.status < 200 || result.status >= 300) {
+      let data: unknown = null
+
+      try {
+        const body = await FileSystem.readAsStringAsync(result.uri, {
+          encoding: FileSystem.EncodingType.UTF8,
+        })
+
+        if (body.length > 0) {
+          try {
+            data = JSON.parse(body)
+          } catch {
+            data = body
+          }
+        }
+      } catch {
+        data = null
+      }
+
+      await FileSystem.deleteAsync(result.uri, {
+        idempotent: true,
+      }).catch(() => undefined)
+
+      throw new ApiError(
+        extractErrorMessage(data, result.status),
+        result.status,
+        data,
+      )
+    }
+
+    // Имя из Content-Disposition может не совпадать с локальным файлом,
+    // поэтому на телефоне ориентируемся на реальное имя сохранённого файла.
+    const headerName = getHeaderValue(
+      result.headers ?? {},
+      'content-disposition',
+    )
+    const parsed = parseContentDispositionFileName(headerName)
+
+    return {
+      fileName: parsed || localName,
+      nativeUri: result.uri,
+    }
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw error
+    }
+
+    if (__DEV__) {
+      console.warn(
+        '[api] download error',
+        path,
+        error instanceof Error ? error.message : String(error),
+      )
+    }
+
+    await FileSystem.deleteAsync(fileUri, { idempotent: true }).catch(
+      () => undefined,
+    )
+
+    throw new ApiError(NETWORK_ERROR_MESSAGE, 0, error)
+  } finally {
+    if (timer) {
+      clearTimeout(timer)
+    }
+  }
+}
+
 export const api = {
   get: <T>(path: string, options?: Omit<ApiRequestOptions, 'method' | 'body'>) =>
     apiRequest<T>(path, { ...options, method: 'GET' }),
@@ -396,4 +623,13 @@ export const api = {
       fields?: Record<string, string>
     },
   ) => apiUploadFile<T>(path, upload, options),
+
+  downloadFile: (
+    path: string,
+    options: {
+      fallbackFileName: string
+      timeoutMs?: number
+      accept?: string
+    },
+  ) => apiDownloadFile(path, options),
 }
