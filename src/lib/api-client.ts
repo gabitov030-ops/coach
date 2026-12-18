@@ -267,10 +267,18 @@ export type ApiUploadFile = {
 export async function apiUploadFile<T>(
   path: string,
   upload: ApiUploadFile,
-  options: { timeoutMs?: number } = {},
+  options: {
+    timeoutMs?: number
+    /** Дополнительные текстовые поля multipart-формы. */
+    fields?: Record<string, string>
+  } = {},
 ): Promise<T> {
   if (Platform.OS === 'web') {
     const formData = new FormData()
+
+    for (const [key, value] of Object.entries(options.fields ?? {})) {
+      formData.append(key, value)
+    }
 
     if (upload.file) {
       formData.append('file', upload.file)
@@ -308,6 +316,7 @@ export async function apiUploadFile<T>(
         uploadType: FileSystem.FileSystemUploadType.MULTIPART,
         fieldName: 'file',
         mimeType: upload.mimeType || 'image/jpeg',
+        parameters: options.fields,
         headers: {
           Accept: 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -382,6 +391,9 @@ export const api = {
   uploadFile: <T>(
     path: string,
     upload: ApiUploadFile,
-    options?: { timeoutMs?: number },
+    options?: {
+      timeoutMs?: number
+      fields?: Record<string, string>
+    },
   ) => apiUploadFile<T>(path, upload, options),
 }

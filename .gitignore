@@ -40,6 +40,7 @@ backend/.venv/
 backend/coach.db
 backend/coach.db-*
 backend/uploads/
+backend/progress_photos/
 __pycache__/
 *.py[cod]
 .pytest_cache/

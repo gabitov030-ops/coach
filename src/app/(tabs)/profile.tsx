@@ -56,6 +56,7 @@ import {
 } from '@/services/auth'
 import { getCalendarEvents } from '@/services/calendar'
 import { getMeasurements } from '@/services/measurements'
+import { getProgressPhotos } from '@/services/progress-photos'
 import {
   getNotificationsEnabled,
   requestNotificationPermission,
@@ -153,9 +154,16 @@ export default function ProfileScreen() {
     staleTime: 60_000,
   })
 
+  const progressPhotosQuery = useQuery({
+    queryKey: queryKeys.progressPhotos.list,
+    queryFn: getProgressPhotos,
+    staleTime: 60_000,
+  })
+
   const measurements = measurementsQuery.data ?? []
   const latestWeight = getLatestPoint(measurements, 'weight')
   const weightDelta = getFieldDelta(measurements, 'weight')
+  const progressPhotoCount = progressPhotosQuery.data?.length ?? 0
 
   const profile = profileQuery.data
 
@@ -697,6 +705,19 @@ export default function ProfileScreen() {
               ) : undefined
             }
             onPress={() => router.push('/measurements')}
+          />
+
+          <Divider />
+
+          <ListRow
+            icon="images-outline"
+            title="Фото прогресса"
+            subtitle={
+              progressPhotoCount > 0
+                ? `${progressPhotoCount} фото · приватная галерея`
+                : 'Приватная галерея «до и после»'
+            }
+            onPress={() => router.push('/progress-photos')}
           />
         </Card>
       </View>

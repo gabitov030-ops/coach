@@ -132,8 +132,36 @@ def ensure_measurement_tables(connection):
     )
 
 
+# Таблица фото прогресса: приватная галерея пользователя.
+# Файлы хранятся в progress_photos рядом с uploads и не раздаются статикой.
+def ensure_progress_photo_tables(connection):
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS progress_photos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            taken_date TEXT NOT NULL,
+            pose TEXT NOT NULL DEFAULT 'front',
+            note TEXT NOT NULL DEFAULT '',
+            file_name TEXT NOT NULL,
+            mime_type TEXT NOT NULL DEFAULT 'image/jpeg',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+
+    connection.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_progress_photos_user_date
+        ON progress_photos (user_id, taken_date)
+        """
+    )
+
+
 # Создаём все дополнительные таблицы разом.
 def ensure_optional_tables(connection):
     ensure_workout_calendar_table(connection)
     ensure_nutrition_tables(connection)
     ensure_measurement_tables(connection)
+    ensure_progress_photo_tables(connection)

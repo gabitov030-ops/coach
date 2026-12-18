@@ -101,6 +101,7 @@ function RootNavigator() {
             <Stack.Screen name="calendar" />
             <Stack.Screen name="achievements" />
             <Stack.Screen name="measurements" />
+            <Stack.Screen name="progress-photos" />
             <Stack.Screen name="workout-summary" />
           </Stack>
         </>

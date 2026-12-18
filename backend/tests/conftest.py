@@ -39,6 +39,7 @@ TABLES = [
     "nutrition_foods",
     "nutrition_targets",
     "body_measurements",
+    "progress_photos",
     "workout_exercises",
     "workout_days",
     "workout_programs",

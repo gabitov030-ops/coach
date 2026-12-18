@@ -8,6 +8,7 @@ import sqlite3
 from training.database import get_connection
 from training.auth import hash_password, verify_password, create_access_token
 from training.config import UPLOADS_DIR
+from training.progress_photos import PROGRESS_DIR
 from training.seed import seed_user_defaults
 
 from fastapi import Depends
@@ -243,7 +244,22 @@ def delete_account(
         from training.schema import (
             ensure_measurement_tables,
             ensure_nutrition_tables,
+            ensure_progress_photo_tables,
             ensure_workout_calendar_table,
+        )
+
+        # Фото прогресса: запоминаем имена файлов, чтобы удалить их с диска.
+        ensure_progress_photo_tables(connection)
+        progress_photo_files = [
+            row["file_name"]
+            for row in connection.execute(
+                "SELECT file_name FROM progress_photos WHERE user_id = ?",
+                (user_id,),
+            ).fetchall()
+        ]
+        connection.execute(
+            "DELETE FROM progress_photos WHERE user_id = ?",
+            (user_id,)
         )
 
         ensure_measurement_tables(connection)
@@ -318,5 +334,11 @@ def delete_account(
         avatar_path = AVATAR_DIR / Path(avatar_url).name
         if avatar_path.is_file():
             avatar_path.unlink()
+
+    # Удаляем файлы фото прогресса с диска.
+    for file_name in progress_photo_files:
+        photo_path = PROGRESS_DIR / Path(file_name).name
+        if photo_path.is_file():
+            photo_path.unlink()
 
     return {"message": "Аккаунт удалён."}

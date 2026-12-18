@@ -11,6 +11,9 @@ export const queryKeys = {
   measurements: {
     list: ['measurements'] as const,
   },
+  progressPhotos: {
+    list: ['progress-photos'] as const,
+  },
   programTemplates: {
     list: ['program-templates'] as const,
   },
