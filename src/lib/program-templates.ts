@@ -22,6 +22,31 @@ export const TEMPLATE_LEVEL_TONES: Record<
   advanced: 'warning',
 }
 
+export type TemplateLevelFilter = 'all' | ProgramTemplateLevel
+
+// Варианты фильтра каталога по уровню подготовки.
+export const TEMPLATE_LEVEL_FILTERS: {
+  value: TemplateLevelFilter
+  label: string
+}[] = [
+  { value: 'all', label: 'Все' },
+  { value: 'beginner', label: 'Новичкам' },
+  { value: 'intermediate', label: 'Средний' },
+  { value: 'advanced', label: 'Продвинутым' },
+]
+
+// Оставляет шаблоны выбранного уровня; «Все» возвращает каталог целиком.
+export function filterTemplatesByLevel(
+  templates: ProgramTemplate[],
+  level: TemplateLevelFilter,
+): ProgramTemplate[] {
+  if (level === 'all') {
+    return templates
+  }
+
+  return templates.filter((template) => template.level === level)
+}
+
 // «Новичкам» / «Средний уровень».
 export function formatTemplateLevel(level: ProgramTemplateLevel): string {
   return TEMPLATE_LEVEL_LABELS[level] ?? 'Любой уровень'

@@ -28,6 +28,7 @@ import {
   LoadingState,
   Screen,
   SectionHeader,
+  SegmentedControl,
   Sheet,
   TextField,
 } from '@/components/ui'
@@ -35,10 +36,13 @@ import { confirmAction, showMessage } from '@/lib/dialogs'
 import { pluralize } from '@/lib/format'
 import {
   estimateTemplateMinutes,
+  filterTemplatesByLevel,
   formatTemplateDuration,
   formatTemplateExercisePlan,
   formatTemplateLevel,
   formatTemplateSummary,
+  TEMPLATE_LEVEL_FILTERS,
+  type TemplateLevelFilter,
 } from '@/lib/program-templates'
 import { queryKeys } from '@/lib/query-keys'
 import {
@@ -141,6 +145,8 @@ export default function WorkoutsScreen() {
 
   // Шаблоны программ.
   const [templateSheet, setTemplateSheet] = useState(false)
+  const [templateLevel, setTemplateLevel] =
+    useState<TemplateLevelFilter>('all')
   const [selectedTemplate, setSelectedTemplate] =
     useState<ProgramTemplate | null>(null)
   const [templateName, setTemplateName] = useState('')
@@ -177,6 +183,7 @@ export default function WorkoutsScreen() {
 
   const programs = programsQuery.data ?? []
   const templates = templatesQuery.data ?? []
+  const visibleTemplates = filterTemplatesByLevel(templates, templateLevel)
   const days = daysQuery.data ?? []
   const exercises = exercisesQuery.data ?? []
 
@@ -713,7 +720,15 @@ export default function WorkoutsScreen() {
         <View style={styles.section}>
           <SectionHeader
             title="Шаблоны программ"
-            subtitle="Готовый план — добавь и настрой под себя"
+            subtitle={
+              templates.length > 0
+                ? `${templates.length} ${pluralize(templates.length, [
+                    'готовый план',
+                    'готовых плана',
+                    'готовых планов',
+                  ])} — выбери и настрой под себя`
+                : 'Готовый план — добавь и настрой под себя'
+            }
           />
 
           {templatesQuery.isPending ? (
@@ -731,26 +746,45 @@ export default function WorkoutsScreen() {
             </Card>
           ) : (
             <>
-              <Card padding="sm">
-                {templates.map((template, index) => (
-                  <View key={template.id}>
-                    {index > 0 ? <Divider /> : null}
+              <View style={styles.templateFilter}>
+                <SegmentedControl
+                  options={TEMPLATE_LEVEL_FILTERS}
+                  value={templateLevel}
+                  onChange={setTemplateLevel}
+                  scrollable
+                />
+              </View>
 
-                    <ListRow
-                      icon="albums-outline"
-                      title={template.title}
-                      subtitle={`${formatTemplateLevel(template.level)} · ${formatTemplateSummary(template)}`}
-                      onPress={() => openTemplate(template)}
-                      right={
-                        <Badge
-                          label={`≈ ${estimateTemplateMinutes(template)} мин`}
-                          tone="neutral"
-                        />
-                      }
-                    />
-                  </View>
-                ))}
-              </Card>
+              {visibleTemplates.length === 0 ? (
+                <Card>
+                  <EmptyState
+                    icon="albums-outline"
+                    title="Нет шаблонов этого уровня"
+                    description="Выбери другой уровень — или создай программу вручную."
+                  />
+                </Card>
+              ) : (
+                <Card padding="sm">
+                  {visibleTemplates.map((template, index) => (
+                    <View key={template.id}>
+                      {index > 0 ? <Divider /> : null}
+
+                      <ListRow
+                        icon="albums-outline"
+                        title={template.title}
+                        subtitle={`${formatTemplateLevel(template.level)} · ${formatTemplateSummary(template)}`}
+                        onPress={() => openTemplate(template)}
+                        right={
+                          <Badge
+                            label={`≈ ${estimateTemplateMinutes(template)} мин`}
+                            tone="neutral"
+                          />
+                        }
+                      />
+                    </View>
+                  ))}
+                </Card>
+              )}
 
               <AppText variant="caption" tone="muted">
                 Шаблон создаст отдельную программу: дни, упражнения и отдых
@@ -1394,6 +1428,9 @@ const useStyles = makeStyles((theme) => ({
   },
   templateDays: {
     gap: theme.spacing.md,
+  },
+  templateFilter: {
+    marginBottom: theme.spacing.xs,
   },
   templateDayCard: {
     gap: theme.spacing.sm,

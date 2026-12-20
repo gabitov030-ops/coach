@@ -33,9 +33,15 @@ def register_second_user(client):
 
 
 def test_program_templates_catalog_is_valid():
-    assert len(PROGRAM_TEMPLATES) >= 3
+    assert len(PROGRAM_TEMPLATES) >= 12
     ids = [template["id"] for template in PROGRAM_TEMPLATES]
     assert len(ids) == len(set(ids)), "id шаблонов должны быть уникальны"
+
+    titles = [template["title"] for template in PROGRAM_TEMPLATES]
+    assert len(titles) == len(set(titles)), "названия шаблонов должны быть уникальны"
+
+    # В каталоге есть планы для каждого уровня подготовки.
+    assert {template["level"] for template in PROGRAM_TEMPLATES} == set(LEVELS)
 
     for template in PROGRAM_TEMPLATES:
         assert template["id"]
@@ -135,6 +141,45 @@ def test_apply_template_creates_program_copy(client, account):
     assert exercises[0]["reps"] == "6-8"
     assert exercises[0]["rest_seconds"] == 150
     assert exercises[0]["weight"] is None
+
+
+def test_apply_advanced_six_day_template(client, account):
+    headers = account["headers"]
+
+    applied = client.post(
+        "/training/program-templates/ppl-6/apply",
+        headers=headers,
+    )
+
+    assert applied.status_code == 201, applied.text
+    created = applied.json()
+    assert created["template_id"] == "ppl-6"
+    assert created["name"] == "Push / Pull / Legs · 6 дней"
+    assert created["days_count"] == 6
+    assert created["exercises_count"] == 36
+
+    days = client.get(
+        f"/training/programs/{created['id']}/days",
+        headers=headers,
+    ).json()
+    assert [day["name"] for day in days] == [
+        "Push A",
+        "Pull A",
+        "Legs A",
+        "Push B",
+        "Pull B",
+        "Legs B",
+    ]
+    assert [day["day_order"] for day in days] == [1, 2, 3, 4, 5, 6]
+
+    exercises = client.get(
+        f"/training/days/{days[0]['id']}/exercises",
+        headers=headers,
+    ).json()
+    assert len(exercises) == 6
+    assert exercises[0]["name"] == "Жим штанги лёжа"
+    assert exercises[0]["sets"] == 5
+    assert exercises[0]["reps"] == "5"
 
 
 def test_apply_template_with_custom_name_and_validation(client, account):

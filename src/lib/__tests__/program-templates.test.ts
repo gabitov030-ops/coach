@@ -5,10 +5,12 @@ import { describe, expect, it } from 'vitest'
 import {
   countTemplateExercises,
   estimateTemplateMinutes,
+  filterTemplatesByLevel,
   formatTemplateDuration,
   formatTemplateExercisePlan,
   formatTemplateLevel,
   formatTemplateSummary,
+  TEMPLATE_LEVEL_FILTERS,
 } from '../program-templates'
 import type {
   ProgramTemplate,
@@ -50,6 +52,48 @@ describe('formatTemplateLevel', () => {
     expect(formatTemplateLevel('beginner')).toBe('Новичкам')
     expect(formatTemplateLevel('intermediate')).toBe('Средний уровень')
     expect(formatTemplateLevel('advanced')).toBe('Продвинутым')
+  })
+})
+
+describe('filterTemplatesByLevel', () => {
+  const catalog = [
+    makeTemplate({ id: 'beginner-1', level: 'beginner' }),
+    makeTemplate({ id: 'intermediate-1', level: 'intermediate' }),
+    makeTemplate({ id: 'advanced-1', level: 'advanced' }),
+  ]
+
+  it('возвращает весь каталог для фильтра «Все»', () => {
+    expect(filterTemplatesByLevel(catalog, 'all')).toEqual(catalog)
+  })
+
+  it('оставляет только шаблоны выбранного уровня', () => {
+    expect(
+      filterTemplatesByLevel(catalog, 'beginner').map((item) => item.id),
+    ).toEqual(['beginner-1'])
+    expect(
+      filterTemplatesByLevel(catalog, 'intermediate').map((item) => item.id),
+    ).toEqual(['intermediate-1'])
+    expect(
+      filterTemplatesByLevel(catalog, 'advanced').map((item) => item.id),
+    ).toEqual(['advanced-1'])
+  })
+
+  it('не меняет исходный массив', () => {
+    const snapshot = catalog.map((item) => item.id)
+
+    const filtered = filterTemplatesByLevel(catalog, 'advanced')
+
+    expect(filtered).not.toBe(catalog)
+    expect(catalog.map((item) => item.id)).toEqual(snapshot)
+  })
+
+  it('содержит варианты для всех уровней', () => {
+    expect(TEMPLATE_LEVEL_FILTERS.map((item) => item.value)).toEqual([
+      'all',
+      'beginner',
+      'intermediate',
+      'advanced',
+    ])
   })
 })
 
