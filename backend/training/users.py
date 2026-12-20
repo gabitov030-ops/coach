@@ -276,6 +276,36 @@ def delete_account(
 
         ensure_nutrition_tables(connection)
         connection.execute(
+            """
+            DELETE FROM nutrition_meal_template_items
+            WHERE template_id IN (
+                SELECT id FROM nutrition_meal_templates WHERE user_id = ?
+            )
+            """,
+            (user_id,)
+        )
+        connection.execute(
+            "DELETE FROM nutrition_meal_templates WHERE user_id = ?",
+            (user_id,)
+        )
+        connection.execute(
+            """
+            DELETE FROM nutrition_recipe_items
+            WHERE recipe_id IN (
+                SELECT id FROM nutrition_recipes WHERE user_id = ?
+            )
+            """,
+            (user_id,)
+        )
+        connection.execute(
+            "DELETE FROM nutrition_recipes WHERE user_id = ?",
+            (user_id,)
+        )
+        connection.execute(
+            "DELETE FROM nutrition_water_logs WHERE user_id = ?",
+            (user_id,)
+        )
+        connection.execute(
             "DELETE FROM nutrition_entries WHERE user_id = ?",
             (user_id,)
         )

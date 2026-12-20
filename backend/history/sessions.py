@@ -1,4 +1,5 @@
 # Импортируем инструменты FastAPI.
+import sqlite3
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -16,6 +17,13 @@ from training.auth import get_current_user
 from training.schema import (
     ensure_nutrition_tables,
     ensure_workout_calendar_table,
+)
+
+# Помощники расширенного питания: штрихкоды и рецепты.
+from training.nutrition import (
+    calculate_portion,
+    load_recipe,
+    normalize_barcode,
 )
 
 
@@ -1146,6 +1154,7 @@ class NutritionFoodCreate(BaseModel):
     protein: float
     fat: float
     carbs: float
+    barcode: str | None = None
 
 
 # Частичное изменение продукта.
@@ -1155,19 +1164,22 @@ class NutritionFoodUpdate(BaseModel):
     protein: float | None = None
     fat: float | None = None
     carbs: float | None = None
+    barcode: str | None = None
 
 
-# Дневные цели по калориям и БЖУ.
+# Дневные цели по калориям, БЖУ и воде.
 class NutritionTargetsUpdate(BaseModel):
     calories: float
     protein: float
     fat: float
     carbs: float
+    water_goal_ml: float | None = None
 
 
-# Добавление продукта в дневник.
+# Добавление продукта или рецепта в дневник.
 class NutritionEntryCreate(BaseModel):
-    food_id: int
+    food_id: int | None = None
+    recipe_id: int | None = None
     amount_g: float
     meal_type: str
     entry_date: str
@@ -1176,6 +1188,7 @@ class NutritionEntryCreate(BaseModel):
 # Изменение записи дневника.
 class NutritionEntryUpdate(BaseModel):
     food_id: int | None = None
+    recipe_id: int | None = None
     amount_g: float | None = None
     meal_type: str | None = None
     entry_date: str | None = None
@@ -1218,15 +1231,15 @@ def get_or_create_nutrition_targets(connection, user_id: int):
     connection.execute(
         """
         INSERT OR IGNORE INTO nutrition_targets (
-            user_id, calories, protein, fat, carbs
-        ) VALUES (?, 2500, 150, 80, 295)
+            user_id, calories, protein, fat, carbs, water_goal_ml
+        ) VALUES (?, 2500, 150, 80, 295, 2000)
         """,
         (user_id,)
     )
 
     targets = connection.execute(
         """
-        SELECT calories, protein, fat, carbs, updated_at
+        SELECT calories, protein, fat, carbs, water_goal_ml, updated_at
         FROM nutrition_targets
         WHERE user_id = ?
         """,
@@ -1281,7 +1294,7 @@ def get_nutrition_day(
         entries = connection.execute(
             """
             SELECT
-                id, food_id, entry_date, meal_type, food_name,
+                id, food_id, recipe_id, entry_date, meal_type, food_name,
                 amount_g, calories, protein, fat, carbs, created_at
             FROM nutrition_entries
             WHERE user_id = ? AND entry_date = ?
@@ -1326,7 +1339,8 @@ def get_nutrition_foods(
         # поэтому поиск фильтруем в Python по casefold.
         foods = connection.execute(
             """
-            SELECT id, name, calories, protein, fat, carbs, created_at, updated_at
+            SELECT id, name, calories, protein, fat, carbs, barcode,
+                   created_at, updated_at
             FROM nutrition_foods
             WHERE user_id = ?
             ORDER BY name COLLATE NOCASE
@@ -1335,6 +1349,7 @@ def get_nutrition_foods(
         ).fetchall()
 
     search_text = (search or "").strip().casefold()
+    search_digits = "".join(char for char in search_text if char.isdigit())
 
     result = [dict(food) for food in foods]
 
@@ -1343,9 +1358,38 @@ def get_nutrition_foods(
             food
             for food in result
             if search_text in food["name"].casefold()
+            or (
+                food.get("barcode")
+                and (
+                    search_text in food["barcode"]
+                    or (len(search_digits) >= 3 and search_digits in food["barcode"])
+                )
+            )
         ]
 
     return result
+
+
+# Проверяем, что штрихкод ещё не занят другим продуктом пользователя.
+def ensure_barcode_is_free(
+    connection, user_id: int, barcode: str | None, exclude_food_id: int | None = None
+):
+    if not barcode:
+        return
+
+    duplicate = connection.execute(
+        """
+        SELECT id FROM nutrition_foods
+        WHERE user_id = ? AND barcode = ? AND id != ?
+        """,
+        (user_id, barcode, exclude_food_id or 0)
+    ).fetchone()
+
+    if duplicate is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Продукт с таким штрихкодом уже есть в библиотеке",
+        )
 
 
 # Добавляем собственный продукт с пищевой ценностью на 100 г.
@@ -1362,25 +1406,36 @@ def create_nutrition_food(
         )
 
     validate_nutrition_values(food.calories, food.protein, food.fat, food.carbs)
+    barcode = normalize_barcode(food.barcode)
 
     with get_connection() as connection:
         ensure_nutrition_tables(connection)
-        cursor = connection.execute(
-            """
-            INSERT INTO nutrition_foods (
-                user_id, name, calories, protein, fat, carbs
-            ) VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (
-                current_user["id"], name,
-                food.calories, food.protein, food.fat, food.carbs
+        ensure_barcode_is_free(connection, current_user["id"], barcode)
+
+        try:
+            cursor = connection.execute(
+                """
+                INSERT INTO nutrition_foods (
+                    user_id, name, calories, protein, fat, carbs, barcode
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    current_user["id"], name,
+                    food.calories, food.protein, food.fat, food.carbs, barcode
+                )
             )
-        )
+        except sqlite3.IntegrityError:
+            raise HTTPException(
+                status_code=409,
+                detail="Продукт с таким штрихкодом уже есть в библиотеке",
+            )
+
         food_id = cursor.lastrowid
 
         saved_food = connection.execute(
             """
-            SELECT id, name, calories, protein, fat, carbs, created_at, updated_at
+            SELECT id, name, calories, protein, fat, carbs, barcode,
+                   created_at, updated_at
             FROM nutrition_foods
             WHERE id = ? AND user_id = ?
             """,
@@ -1417,7 +1472,10 @@ def update_nutrition_food(
                     detail=f"{field} must be between 0 and 10000"
                 )
 
-    allowed_fields = {"name", "calories", "protein", "fat", "carbs"}
+    if "barcode" in update_data:
+        update_data["barcode"] = normalize_barcode(update_data["barcode"])
+
+    allowed_fields = {"name", "calories", "protein", "fat", "carbs", "barcode"}
     fields = [field for field in update_data if field in allowed_fields]
     assignments = ", ".join(f"{field} = ?" for field in fields)
     values = [update_data[field] for field in fields]
@@ -1433,14 +1491,26 @@ def update_nutrition_food(
         if existing is None:
             raise HTTPException(status_code=404, detail="Food not found")
 
-        connection.execute(
-            f"UPDATE nutrition_foods SET {assignments}, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?",
-            values
-        )
+        if "barcode" in update_data:
+            ensure_barcode_is_free(
+                connection, current_user["id"], update_data["barcode"], food_id
+            )
+
+        try:
+            connection.execute(
+                f"UPDATE nutrition_foods SET {assignments}, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?",
+                values
+            )
+        except sqlite3.IntegrityError:
+            raise HTTPException(
+                status_code=409,
+                detail="Продукт с таким штрихкодом уже есть в библиотеке",
+            )
 
         saved_food = connection.execute(
             """
-            SELECT id, name, calories, protein, fat, carbs, created_at, updated_at
+            SELECT id, name, calories, protein, fat, carbs, barcode,
+                   created_at, updated_at
             FROM nutrition_foods
             WHERE id = ? AND user_id = ?
             """,
@@ -1472,6 +1542,28 @@ def delete_nutrition_food(
             "UPDATE nutrition_entries SET food_id = NULL WHERE food_id = ? AND user_id = ?",
             (food_id, current_user["id"])
         )
+        # В рецептах и шаблонах приёмов пищи снимок КБЖУ тоже сохраняется,
+        # а ссылка на удалённый продукт очищается.
+        connection.execute(
+            """
+            UPDATE nutrition_recipe_items SET food_id = NULL
+            WHERE food_id = ?
+              AND recipe_id IN (
+                  SELECT id FROM nutrition_recipes WHERE user_id = ?
+              )
+            """,
+            (food_id, current_user["id"])
+        )
+        connection.execute(
+            """
+            UPDATE nutrition_meal_template_items SET food_id = NULL
+            WHERE food_id = ?
+              AND template_id IN (
+                  SELECT id FROM nutrition_meal_templates WHERE user_id = ?
+              )
+            """,
+            (food_id, current_user["id"])
+        )
         connection.execute(
             "DELETE FROM nutrition_foods WHERE id = ? AND user_id = ?",
             (food_id, current_user["id"])
@@ -1497,23 +1589,33 @@ def update_nutrition_targets(
     if min(targets.calories, targets.protein, targets.fat, targets.carbs) <= 0:
         raise HTTPException(status_code=422, detail="Targets must be greater than zero")
 
+    if targets.water_goal_ml is not None and (
+        targets.water_goal_ml < 100 or targets.water_goal_ml > 10000
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Цель по воде должна быть от 100 до 10000 мл",
+        )
+
     with get_connection() as connection:
         ensure_nutrition_tables(connection)
         connection.execute(
             """
             INSERT INTO nutrition_targets (
-                user_id, calories, protein, fat, carbs, updated_at
-            ) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                user_id, calories, protein, fat, carbs, water_goal_ml, updated_at
+            ) VALUES (?, ?, ?, ?, ?, COALESCE(?, 2000), CURRENT_TIMESTAMP)
             ON CONFLICT(user_id) DO UPDATE SET
                 calories = excluded.calories,
                 protein = excluded.protein,
                 fat = excluded.fat,
                 carbs = excluded.carbs,
+                water_goal_ml = COALESCE(?, nutrition_targets.water_goal_ml),
                 updated_at = CURRENT_TIMESTAMP
             """,
             (
                 current_user["id"], targets.calories, targets.protein,
-                targets.fat, targets.carbs
+                targets.fat, targets.carbs,
+                targets.water_goal_ml, targets.water_goal_ml,
             )
         )
         saved_targets = get_or_create_nutrition_targets(connection, current_user["id"])
@@ -1521,7 +1623,7 @@ def update_nutrition_targets(
     return saved_targets
 
 
-# Добавляем продукт в дневник выбранного дня.
+# Добавляем продукт или рецепт в дневник выбранного дня.
 @router.post("/nutrition/entries")
 def create_nutrition_entry(
     entry: NutritionEntryCreate,
@@ -1535,23 +1637,40 @@ def create_nutrition_entry(
     if entry.amount_g <= 0 or entry.amount_g > 10000:
         raise HTTPException(status_code=422, detail="amount_g must be between 0 and 10000")
 
+    if (entry.food_id is None) == (entry.recipe_id is None):
+        raise HTTPException(
+            status_code=422,
+            detail="Укажи продукт или рецепт",
+        )
+
     user_id = current_user["id"]
 
     with get_connection() as connection:
         ensure_nutrition_tables(connection)
-        food = get_user_nutrition_food(connection, entry.food_id, user_id)
-        nutrients = calculate_nutrition(food, entry.amount_g)
+
+        if entry.recipe_id is not None:
+            recipe = load_recipe(connection, entry.recipe_id, user_id)
+            food_id = None
+            recipe_id = recipe["id"]
+            food_name = recipe["name"]
+            nutrients = calculate_portion(recipe["per_100g"], entry.amount_g)
+        else:
+            food = get_user_nutrition_food(connection, entry.food_id, user_id)
+            food_id = food["id"]
+            recipe_id = None
+            food_name = food["name"]
+            nutrients = calculate_nutrition(food, entry.amount_g)
 
         cursor = connection.execute(
             """
             INSERT INTO nutrition_entries (
-                user_id, food_id, entry_date, meal_type, food_name,
-                amount_g, calories, protein, fat, carbs
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                user_id, food_id, recipe_id, entry_date, meal_type,
+                food_name, amount_g, calories, protein, fat, carbs
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                user_id, food["id"], entry.entry_date, entry.meal_type,
-                food["name"], entry.amount_g,
+                user_id, food_id, recipe_id, entry.entry_date, entry.meal_type,
+                food_name, entry.amount_g,
                 nutrients["calories"], nutrients["protein"],
                 nutrients["fat"], nutrients["carbs"]
             )
@@ -1560,7 +1679,7 @@ def create_nutrition_entry(
 
         saved_entry = connection.execute(
             """
-            SELECT id, food_id, entry_date, meal_type, food_name,
+            SELECT id, food_id, recipe_id, entry_date, meal_type, food_name,
                    amount_g, calories, protein, fat, carbs, created_at
             FROM nutrition_entries
             WHERE id = ? AND user_id = ?
@@ -1571,7 +1690,7 @@ def create_nutrition_entry(
     return dict(saved_entry)
 
 
-# Меняем массу, приём пищи, дату или продукт в записи дневника.
+# Меняем массу, приём пищи, дату, продукт или рецепт в записи дневника.
 @router.patch("/nutrition/entries/{entry_id}")
 def update_nutrition_entry(
     entry_id: int,
@@ -1592,13 +1711,24 @@ def update_nutrition_entry(
         if update_data["amount_g"] is None or update_data["amount_g"] <= 0 or update_data["amount_g"] > 10000:
             raise HTTPException(status_code=422, detail="amount_g must be between 0 and 10000")
 
+    if (
+        "food_id" in update_data
+        and "recipe_id" in update_data
+        and update_data["food_id"] is not None
+        and update_data["recipe_id"] is not None
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Нельзя одновременно выбрать продукт и рецепт",
+        )
+
     user_id = current_user["id"]
 
     with get_connection() as connection:
         ensure_nutrition_tables(connection)
         old_entry = connection.execute(
             """
-            SELECT id, food_id, amount_g, meal_type, entry_date,
+            SELECT id, food_id, recipe_id, amount_g, meal_type, entry_date,
                    food_name, calories, protein, fat, carbs
             FROM nutrition_entries
             WHERE id = ? AND user_id = ?
@@ -1609,40 +1739,56 @@ def update_nutrition_entry(
         if old_entry is None:
             raise HTTPException(status_code=404, detail="Nutrition entry not found")
 
-        food_id = update_data.get("food_id", old_entry["food_id"])
         amount_g = update_data.get("amount_g", old_entry["amount_g"])
         meal_type = update_data.get("meal_type", old_entry["meal_type"])
         entry_date = update_data.get("entry_date", old_entry["entry_date"])
+        food_id = old_entry["food_id"]
+        recipe_id = old_entry["recipe_id"]
+        food_name = old_entry["food_name"]
 
-        if food_id is None:
-            # Продукт мог быть удалён из справочника.
+        if (
+            "recipe_id" in update_data
+            and update_data["recipe_id"] is not None
+        ):
+            recipe = load_recipe(connection, update_data["recipe_id"], user_id)
+            food_id = None
+            recipe_id = recipe["id"]
+            food_name = recipe["name"]
+            nutrients = calculate_portion(recipe["per_100g"], amount_g)
+        elif "food_id" in update_data and update_data["food_id"] is not None:
+            food = get_user_nutrition_food(connection, update_data["food_id"], user_id)
+            food_id = food["id"]
+            recipe_id = None
+            food_name = food["name"]
+            nutrients = calculate_nutrition(food, amount_g)
+        elif food_id is not None:
+            food = get_user_nutrition_food(connection, food_id, user_id)
+            food_id = food["id"]
+            food_name = food["name"]
+            nutrients = calculate_nutrition(food, amount_g)
+        else:
+            # Продукт или рецепт мог быть удалён из справочника.
             # Историческая запись всё равно редактируется: пересчитываем её
             # по сохранённому снимку КБЖУ, не восстанавливая удалённый продукт.
             old_amount = max(float(old_entry["amount_g"] or 0), 0.0001)
             multiplier = float(amount_g) / old_amount
-            food_name = old_entry["food_name"]
             nutrients = {
                 "calories": round(float(old_entry["calories"]) * multiplier, 2),
                 "protein": round(float(old_entry["protein"]) * multiplier, 2),
                 "fat": round(float(old_entry["fat"]) * multiplier, 2),
                 "carbs": round(float(old_entry["carbs"]) * multiplier, 2),
             }
-        else:
-            food = get_user_nutrition_food(connection, food_id, user_id)
-            food_id = food["id"]
-            food_name = food["name"]
-            nutrients = calculate_nutrition(food, amount_g)
 
         connection.execute(
             """
             UPDATE nutrition_entries
-            SET food_id = ?, entry_date = ?, meal_type = ?, food_name = ?,
-                amount_g = ?, calories = ?, protein = ?, fat = ?, carbs = ?,
-                updated_at = CURRENT_TIMESTAMP
+            SET food_id = ?, recipe_id = ?, entry_date = ?, meal_type = ?,
+                food_name = ?, amount_g = ?, calories = ?, protein = ?,
+                fat = ?, carbs = ?, updated_at = CURRENT_TIMESTAMP
             WHERE id = ? AND user_id = ?
             """,
             (
-                food_id, entry_date, meal_type, food_name, amount_g,
+                food_id, recipe_id, entry_date, meal_type, food_name, amount_g,
                 nutrients["calories"], nutrients["protein"],
                 nutrients["fat"], nutrients["carbs"], entry_id, user_id
             )
@@ -1650,7 +1796,7 @@ def update_nutrition_entry(
 
         saved_entry = connection.execute(
             """
-            SELECT id, food_id, entry_date, meal_type, food_name,
+            SELECT id, food_id, recipe_id, entry_date, meal_type, food_name,
                    amount_g, calories, protein, fat, carbs, created_at
             FROM nutrition_entries
             WHERE id = ? AND user_id = ?

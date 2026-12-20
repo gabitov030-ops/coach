@@ -44,6 +44,7 @@ from training.progress_photos import (
     validate_taken_date,
 )
 from training.schema import ensure_optional_tables
+from training.nutrition import normalize_barcode
 
 router = APIRouter()
 
@@ -202,6 +203,7 @@ class BackupFood(BaseModel):
     protein: float = Field(default=0, ge=0, le=10000)
     fat: float = Field(default=0, ge=0, le=10000)
     carbs: float = Field(default=0, ge=0, le=10000)
+    barcode: str | None = Field(default=None, max_length=20)
 
 
 class BackupTargets(BaseModel):
@@ -209,10 +211,12 @@ class BackupTargets(BaseModel):
     protein: float = Field(gt=0, le=10000)
     fat: float = Field(gt=0, le=10000)
     carbs: float = Field(gt=0, le=10000)
+    water_goal_ml: float | None = Field(default=None, gt=0, le=10000)
 
 
 class BackupEntry(BaseModel):
     food_id: int | None = None
+    recipe_id: int | None = None
     entry_date: str
     meal_type: str
     food_name: str = Field(min_length=1, max_length=120)
@@ -223,10 +227,58 @@ class BackupEntry(BaseModel):
     carbs: float = Field(default=0, ge=0, le=10000)
 
 
+class BackupRecipeItem(BaseModel):
+    food_id: int | None = None
+    name: str = Field(min_length=1, max_length=120)
+    calories: float = Field(default=0, ge=0, le=10000)
+    protein: float = Field(default=0, ge=0, le=10000)
+    fat: float = Field(default=0, ge=0, le=10000)
+    carbs: float = Field(default=0, ge=0, le=10000)
+    amount_g: float = Field(gt=0, le=10000)
+
+
+class BackupRecipe(BaseModel):
+    id: int
+    name: str = Field(min_length=1, max_length=120)
+    servings: float = Field(default=1, gt=0, le=100)
+    cooked_weight_g: float | None = Field(default=None, ge=1, le=10000)
+    items: list[BackupRecipeItem] = Field(default_factory=list)
+    created_at: str | None = Field(default=None, max_length=64)
+    updated_at: str | None = Field(default=None, max_length=64)
+
+
+class BackupWaterLog(BaseModel):
+    entry_date: str
+    amount_ml: int = Field(ge=1, le=5000)
+    created_at: str | None = Field(default=None, max_length=64)
+
+
+class BackupMealTemplateItem(BaseModel):
+    food_id: int | None = None
+    recipe_id: int | None = None
+    name: str = Field(min_length=1, max_length=120)
+    calories: float = Field(default=0, ge=0, le=10000)
+    protein: float = Field(default=0, ge=0, le=10000)
+    fat: float = Field(default=0, ge=0, le=10000)
+    carbs: float = Field(default=0, ge=0, le=10000)
+    amount_g: float = Field(gt=0, le=10000)
+
+
+class BackupMealTemplate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    meal_type: str
+    items: list[BackupMealTemplateItem] = Field(default_factory=list)
+    created_at: str | None = Field(default=None, max_length=64)
+    updated_at: str | None = Field(default=None, max_length=64)
+
+
 class BackupNutrition(BaseModel):
     foods: list[BackupFood] = Field(default_factory=list)
     targets: BackupTargets | None = None
     entries: list[BackupEntry] = Field(default_factory=list)
+    recipes: list[BackupRecipe] = Field(default_factory=list)
+    water_logs: list[BackupWaterLog] = Field(default_factory=list)
+    meal_templates: list[BackupMealTemplate] = Field(default_factory=list)
 
 
 class BackupPhoto(BaseModel):
@@ -431,11 +483,11 @@ def build_backup_document(connection, user_id: int) -> dict:
         (user_id,),
     )
 
-    # Питание: продукты, цели и записи дневника.
+    # Питание: продукты, цели, записи дневника, рецепты, вода и приёмы пищи.
     foods = _rows(
         connection,
         """
-        SELECT id, name, calories, protein, fat, carbs
+        SELECT id, name, calories, protein, fat, carbs, barcode
         FROM nutrition_foods
         WHERE user_id = ?
         ORDER BY id
@@ -445,7 +497,7 @@ def build_backup_document(connection, user_id: int) -> dict:
 
     targets_row = connection.execute(
         """
-        SELECT calories, protein, fat, carbs
+        SELECT calories, protein, fat, carbs, water_goal_ml
         FROM nutrition_targets
         WHERE user_id = ?
         """,
@@ -456,7 +508,7 @@ def build_backup_document(connection, user_id: int) -> dict:
         connection,
         """
         SELECT
-            food_id, entry_date, meal_type, food_name, amount_g,
+            food_id, recipe_id, entry_date, meal_type, food_name, amount_g,
             calories, protein, fat, carbs
         FROM nutrition_entries
         WHERE user_id = ?
@@ -464,6 +516,68 @@ def build_backup_document(connection, user_id: int) -> dict:
         """,
         (user_id,),
     )
+
+    recipes = []
+    for recipe in _rows(
+        connection,
+        """
+        SELECT
+            id, name, servings, cooked_weight_g, created_at, updated_at
+        FROM nutrition_recipes
+        WHERE user_id = ?
+        ORDER BY id
+        """,
+        (user_id,),
+    ):
+        recipe["items"] = _rows(
+            connection,
+            """
+            SELECT
+                food_id, name, calories, protein, fat, carbs, amount_g
+            FROM nutrition_recipe_items
+            WHERE recipe_id = ?
+            ORDER BY item_order, id
+            """,
+            (recipe["id"],),
+        )
+        recipes.append(recipe)
+
+    water_logs = _rows(
+        connection,
+        """
+        SELECT entry_date, amount_ml, created_at
+        FROM nutrition_water_logs
+        WHERE user_id = ?
+        ORDER BY entry_date, id
+        """,
+        (user_id,),
+    )
+
+    meal_templates = []
+    for template in _rows(
+        connection,
+        """
+        SELECT id, name, meal_type, created_at, updated_at
+        FROM nutrition_meal_templates
+        WHERE user_id = ?
+        ORDER BY id
+        """,
+        (user_id,),
+    ):
+        template_id = template.pop("id")
+        template["items"] = _rows(
+            connection,
+            """
+            SELECT
+                food_id, recipe_id, name, calories, protein, fat, carbs,
+                amount_g
+            FROM nutrition_meal_template_items
+            WHERE template_id = ?
+            ORDER BY item_order, id
+            """,
+            (template_id,),
+        )
+        meal_templates.append(template)
 
     # Фото прогресса: в архив попадают только реально существующие файлы.
     photo_rows = _rows(
@@ -512,6 +626,9 @@ def build_backup_document(connection, user_id: int) -> dict:
             "foods": foods,
             "targets": dict(targets_row) if targets_row else None,
             "entries": entries,
+            "recipes": recipes,
+            "water_logs": water_logs,
+            "meal_templates": meal_templates,
         },
         "progress_photos": progress_photos,
     }
@@ -909,6 +1026,14 @@ def _validate_document(document: BackupDocument, archive: zipfile.ZipFile):
             raise _validation_error("Дублируются ID продуктов в бэкапе.")
         food_ids.add(food.id)
 
+        if food.barcode:
+            try:
+                normalize_barcode(food.barcode)
+            except HTTPException as error:
+                raise _validation_error(
+                    "Некорректный штрихкод продукта в бэкапе.",
+                ) from error
+
     for entry in document.nutrition.entries:
         try:
             date.fromisoformat(entry.entry_date)
@@ -921,6 +1046,32 @@ def _validate_document(document: BackupDocument, archive: zipfile.ZipFile):
             raise _validation_error(
                 "Запись питания содержит недопустимый приём пищи.",
             )
+
+    recipe_ids = set()
+    for recipe in document.nutrition.recipes:
+        if recipe.id in recipe_ids:
+            raise _validation_error("Дублируются ID рецептов в бэкапе.")
+        recipe_ids.add(recipe.id)
+
+        if not recipe.items:
+            raise _validation_error("Рецепт в бэкапе не содержит ингредиентов.")
+
+    for water_log in document.nutrition.water_logs:
+        try:
+            date.fromisoformat(water_log.entry_date)
+        except (TypeError, ValueError) as error:
+            raise _validation_error(
+                "Дата записи воды должна быть в формате ГГГГ-ММ-ДД.",
+            ) from error
+
+    for template in document.nutrition.meal_templates:
+        if template.meal_type not in NUTRITION_MEALS:
+            raise _validation_error(
+                "Шаблон приёма пищи содержит недопустимый приём пищи.",
+            )
+
+        if not template.items:
+            raise _validation_error("Шаблон приёма пищи в бэкапе пуст.")
 
     total_counter = [0]
 
@@ -1103,6 +1254,36 @@ def _delete_user_data(connection, user_id: int):
         (user_id,),
     )
     connection.execute(
+        """
+        DELETE FROM nutrition_meal_template_items
+        WHERE template_id IN (
+            SELECT id FROM nutrition_meal_templates WHERE user_id = ?
+        )
+        """,
+        (user_id,),
+    )
+    connection.execute(
+        "DELETE FROM nutrition_meal_templates WHERE user_id = ?",
+        (user_id,),
+    )
+    connection.execute(
+        """
+        DELETE FROM nutrition_recipe_items
+        WHERE recipe_id IN (
+            SELECT id FROM nutrition_recipes WHERE user_id = ?
+        )
+        """,
+        (user_id,),
+    )
+    connection.execute(
+        "DELETE FROM nutrition_recipes WHERE user_id = ?",
+        (user_id,),
+    )
+    connection.execute(
+        "DELETE FROM nutrition_water_logs WHERE user_id = ?",
+        (user_id,),
+    )
+    connection.execute(
         "DELETE FROM nutrition_entries WHERE user_id = ?",
         (user_id,),
     )
@@ -1280,6 +1461,11 @@ def _import_document(
         "nutrition_foods": 0,
         "nutrition_targets": 0,
         "nutrition_entries": 0,
+        "nutrition_recipes": 0,
+        "nutrition_recipe_items": 0,
+        "nutrition_water": 0,
+        "nutrition_meal_templates": 0,
+        "nutrition_meal_template_items": 0,
         "progress_photos": 0,
     }
     skipped = {
@@ -1288,6 +1474,8 @@ def _import_document(
         "calendar_events": 0,
         "measurements": 0,
         "nutrition_targets": 0,
+        "nutrition_water": 0,
+        "nutrition_meal_templates": 0,
     }
 
     # 1. Профиль.
@@ -1387,28 +1575,49 @@ def _import_document(
         exercise_map[exercise.id] = new_id
         counts["exercises"] += 1
 
-    # 4. Продукты питания: в merge сопоставляем по названию.
+    # 4. Продукты питания: в merge сопоставляем по названию или штрихкоду.
     food_map: dict[int, int] = {}
     existing_foods = {}
+    existing_barcodes = {}
     for row in connection.execute(
-        "SELECT id, name FROM nutrition_foods WHERE user_id = ?",
+        "SELECT id, name, barcode FROM nutrition_foods WHERE user_id = ?",
         (user_id,),
     ).fetchall():
         existing_foods.setdefault(row["name"].strip().casefold(), row["id"])
+        if row["barcode"]:
+            existing_barcodes.setdefault(row["barcode"], row["id"])
 
     for food in document.nutrition.foods:
         key = food.name.strip().casefold()
+        barcode = normalize_barcode(food.barcode) if food.barcode else None
 
         if key in existing_foods:
-            food_map[food.id] = existing_foods[key]
+            mapped_id = existing_foods[key]
+            food_map[food.id] = mapped_id
+
+            # Если у текущего продукта не было штрихкода, дополняем его.
+            if barcode and barcode not in existing_barcodes:
+                cursor = connection.execute(
+                    """
+                    UPDATE nutrition_foods SET barcode = ?
+                    WHERE id = ? AND user_id = ? AND barcode IS NULL
+                    """,
+                    (barcode, mapped_id, user_id),
+                )
+                if cursor.rowcount:
+                    existing_barcodes[barcode] = mapped_id
+            continue
+
+        if barcode and barcode in existing_barcodes:
+            food_map[food.id] = existing_barcodes[barcode]
             continue
 
         cursor = connection.execute(
             """
             INSERT INTO nutrition_foods (
-                user_id, name, calories, protein, fat, carbs
+                user_id, name, calories, protein, fat, carbs, barcode
             )
-            VALUES (?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 user_id,
@@ -1417,14 +1626,17 @@ def _import_document(
                 food.protein,
                 food.fat,
                 food.carbs,
+                barcode,
             ),
         )
         new_id = cursor.lastrowid
         existing_foods[key] = new_id
+        if barcode:
+            existing_barcodes[barcode] = new_id
         food_map[food.id] = new_id
         counts["nutrition_foods"] += 1
 
-    # 5. Цели по КБЖУ.
+    # 5. Цели по КБЖУ и воде.
     targets = document.nutrition.targets
     if targets is not None:
         has_targets = connection.execute(
@@ -1438,14 +1650,16 @@ def _import_document(
             connection.execute(
                 """
                 INSERT INTO nutrition_targets (
-                    user_id, calories, protein, fat, carbs, updated_at
+                    user_id, calories, protein, fat, carbs, water_goal_ml,
+                    updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                 ON CONFLICT(user_id) DO UPDATE SET
                     calories = excluded.calories,
                     protein = excluded.protein,
                     fat = excluded.fat,
                     carbs = excluded.carbs,
+                    water_goal_ml = excluded.water_goal_ml,
                     updated_at = CURRENT_TIMESTAMP
                 """,
                 (
@@ -1454,9 +1668,81 @@ def _import_document(
                     targets.protein,
                     targets.fat,
                     targets.carbs,
+                    targets.water_goal_ml or 2000,
                 ),
             )
             counts["nutrition_targets"] = 1
+
+    # 5.1. Рецепты и их ингредиенты. Импортируем до записей дневника,
+    # чтобы восстановить ссылки recipe_id.
+    recipe_map: dict[int, int] = {}
+    existing_recipes = {}
+    if mode == "merge":
+        for row in connection.execute(
+            "SELECT id, name FROM nutrition_recipes WHERE user_id = ?",
+            (user_id,),
+        ).fetchall():
+            existing_recipes.setdefault(row["name"].strip().casefold(), row["id"])
+
+    for recipe in document.nutrition.recipes:
+        recipe_key = recipe.name.strip().casefold()
+        if mode == "merge" and recipe_key in existing_recipes:
+            recipe_map[recipe.id] = existing_recipes[recipe_key]
+            continue
+
+        cursor = connection.execute(
+            """
+            INSERT INTO nutrition_recipes (
+                user_id, name, servings, cooked_weight_g,
+                created_at, updated_at
+            )
+            VALUES (
+                ?, ?, ?, ?,
+                COALESCE(?, CURRENT_TIMESTAMP),
+                COALESCE(?, CURRENT_TIMESTAMP)
+            )
+            """,
+            (
+                user_id,
+                recipe.name.strip(),
+                recipe.servings,
+                recipe.cooked_weight_g,
+                recipe.created_at,
+                recipe.updated_at,
+            ),
+        )
+        new_recipe_id = cursor.lastrowid
+        recipe_map[recipe.id] = new_recipe_id
+        existing_recipes[recipe_key] = new_recipe_id
+        counts["nutrition_recipes"] += 1
+
+        for index, item in enumerate(recipe.items):
+            mapped_food_id = (
+                food_map.get(item.food_id)
+                if item.food_id is not None
+                else None
+            )
+            connection.execute(
+                """
+                INSERT INTO nutrition_recipe_items (
+                    recipe_id, food_id, name, calories, protein, fat, carbs,
+                    amount_g, item_order
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_recipe_id,
+                    mapped_food_id,
+                    item.name.strip(),
+                    item.calories,
+                    item.protein,
+                    item.fat,
+                    item.carbs,
+                    item.amount_g,
+                    index + 1,
+                ),
+            )
+            counts["nutrition_recipe_items"] += 1
 
     # 6. Записи дневника питания.
     for entry in document.nutrition.entries:
@@ -1465,17 +1751,23 @@ def _import_document(
             if entry.food_id is not None
             else None
         )
+        mapped_recipe_id = (
+            recipe_map.get(entry.recipe_id)
+            if entry.recipe_id is not None
+            else None
+        )
         connection.execute(
             """
             INSERT INTO nutrition_entries (
-                user_id, food_id, entry_date, meal_type, food_name,
+                user_id, food_id, recipe_id, entry_date, meal_type, food_name,
                 amount_g, calories, protein, fat, carbs
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 user_id,
                 mapped_food_id,
+                mapped_recipe_id,
                 entry.entry_date,
                 entry.meal_type,
                 entry.food_name,
@@ -1487,6 +1779,117 @@ def _import_document(
             ),
         )
         counts["nutrition_entries"] += 1
+
+    # 6.1. Вода: в merge пропускаем уже существующие записи журнала.
+    for water_log in document.nutrition.water_logs:
+        if mode == "merge" and water_log.created_at:
+            duplicate = connection.execute(
+                """
+                SELECT 1 FROM nutrition_water_logs
+                WHERE user_id = ? AND entry_date = ? AND amount_ml = ?
+                  AND created_at = ?
+                """,
+                (
+                    user_id,
+                    water_log.entry_date,
+                    water_log.amount_ml,
+                    water_log.created_at,
+                ),
+            ).fetchone()
+            if duplicate is not None:
+                skipped["nutrition_water"] += 1
+                continue
+
+        connection.execute(
+            """
+            INSERT INTO nutrition_water_logs (
+                user_id, entry_date, amount_ml, created_at
+            )
+            VALUES (?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))
+            """,
+            (
+                user_id,
+                water_log.entry_date,
+                water_log.amount_ml,
+                water_log.created_at,
+            ),
+        )
+        counts["nutrition_water"] += 1
+
+    # 6.2. Шаблоны приёмов пищи. В merge пропускаем уже сохранённые шаблоны.
+    existing_templates = set()
+    if mode == "merge":
+        for row in connection.execute(
+            """
+            SELECT name, meal_type FROM nutrition_meal_templates
+            WHERE user_id = ?
+            """,
+            (user_id,),
+        ).fetchall():
+            existing_templates.add((row["name"].strip().casefold(), row["meal_type"]))
+
+    for template in document.nutrition.meal_templates:
+        template_key = (template.name.strip().casefold(), template.meal_type)
+        if mode == "merge" and template_key in existing_templates:
+            skipped["nutrition_meal_templates"] += 1
+            continue
+
+        cursor = connection.execute(
+            """
+            INSERT INTO nutrition_meal_templates (
+                user_id, name, meal_type, created_at, updated_at
+            )
+            VALUES (
+                ?, ?, ?,
+                COALESCE(?, CURRENT_TIMESTAMP),
+                COALESCE(?, CURRENT_TIMESTAMP)
+            )
+            """,
+            (
+                user_id,
+                template.name.strip(),
+                template.meal_type,
+                template.created_at,
+                template.updated_at,
+            ),
+        )
+        template_id = cursor.lastrowid
+        existing_templates.add(template_key)
+        counts["nutrition_meal_templates"] += 1
+
+        for index, item in enumerate(template.items):
+            mapped_food_id = (
+                food_map.get(item.food_id)
+                if item.food_id is not None
+                else None
+            )
+            mapped_recipe_id = (
+                recipe_map.get(item.recipe_id)
+                if item.recipe_id is not None
+                else None
+            )
+            connection.execute(
+                """
+                INSERT INTO nutrition_meal_template_items (
+                    template_id, food_id, recipe_id, name, calories, protein,
+                    fat, carbs, amount_g, item_order
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    template_id,
+                    mapped_food_id,
+                    mapped_recipe_id,
+                    item.name.strip(),
+                    item.calories,
+                    item.protein,
+                    item.fat,
+                    item.carbs,
+                    item.amount_g,
+                    index + 1,
+                ),
+            )
+            counts["nutrition_meal_template_items"] += 1
 
     # 7. Замеры тела: в merge пропускаем даты, которые уже есть.
     existing_dates = set()

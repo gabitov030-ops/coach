@@ -27,6 +27,19 @@ def ensure_workout_calendar_table(connection):
     )
 
 
+# Добавляем столбец в уже существующую таблицу, если его ещё нет.
+# Нужно для обновления старых баз без пересоздания таблиц.
+def ensure_column(connection, table: str, column: str, definition: str):
+    columns = {
+        row[1] for row in connection.execute(f"PRAGMA table_info({table})")
+    }
+
+    if column not in columns:
+        connection.execute(
+            f"ALTER TABLE {table} ADD COLUMN {column} {definition}"
+        )
+
+
 # Таблицы дневника питания.
 # Данные каждого пользователя изолированы по user_id.
 def ensure_nutrition_tables(connection):
@@ -40,16 +53,29 @@ def ensure_nutrition_tables(connection):
             protein REAL NOT NULL DEFAULT 0,
             fat REAL NOT NULL DEFAULT 0,
             carbs REAL NOT NULL DEFAULT 0,
+            barcode TEXT,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
         """
     )
 
+    # Штрихкод появился в расширенном питании: добавляем в старые базы.
+    ensure_column(connection, "nutrition_foods", "barcode", "TEXT")
+
     connection.execute(
         """
         CREATE INDEX IF NOT EXISTS idx_nutrition_foods_user_name
         ON nutrition_foods (user_id, name)
+        """
+    )
+
+    # Один и тот же штрихкод не должен встречаться дважды в библиотеке.
+    connection.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_nutrition_foods_user_barcode
+        ON nutrition_foods (user_id, barcode)
+        WHERE barcode IS NOT NULL
         """
     )
 
@@ -61,9 +87,18 @@ def ensure_nutrition_tables(connection):
             protein REAL NOT NULL DEFAULT 150,
             fat REAL NOT NULL DEFAULT 80,
             carbs REAL NOT NULL DEFAULT 295,
+            water_goal_ml REAL NOT NULL DEFAULT 2000,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
         """
+    )
+
+    # Цель по воде: по умолчанию 2 литра в день.
+    ensure_column(
+        connection,
+        "nutrition_targets",
+        "water_goal_ml",
+        "REAL NOT NULL DEFAULT 2000",
     )
 
     connection.execute(
@@ -72,6 +107,7 @@ def ensure_nutrition_tables(connection):
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER NOT NULL,
             food_id INTEGER,
+            recipe_id INTEGER,
             entry_date TEXT NOT NULL,
             meal_type TEXT NOT NULL,
             food_name TEXT NOT NULL,
@@ -86,6 +122,9 @@ def ensure_nutrition_tables(connection):
         """
     )
 
+    # Ссылка на рецепт у записи дневника.
+    ensure_column(connection, "nutrition_entries", "recipe_id", "INTEGER")
+
     connection.execute(
         """
         CREATE INDEX IF NOT EXISTS idx_nutrition_entries_user_date
@@ -97,6 +136,126 @@ def ensure_nutrition_tables(connection):
         """
         CREATE INDEX IF NOT EXISTS idx_nutrition_entries_user_food
         ON nutrition_entries (user_id, food_id)
+        """
+    )
+
+    # Рецепты: домашние блюда из продуктов с расчётом КБЖУ.
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS nutrition_recipes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            servings REAL NOT NULL DEFAULT 1,
+            cooked_weight_g REAL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+
+    connection.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_nutrition_recipes_user
+        ON nutrition_recipes (user_id, name)
+        """
+    )
+
+    # Ингредиенты рецепта хранят снимок КБЖУ на 100 г,
+    # чтобы рецепт не менялся и не ломался при удалении продукта.
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS nutrition_recipe_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            recipe_id INTEGER NOT NULL,
+            food_id INTEGER,
+            name TEXT NOT NULL,
+            calories REAL NOT NULL DEFAULT 0,
+            protein REAL NOT NULL DEFAULT 0,
+            fat REAL NOT NULL DEFAULT 0,
+            carbs REAL NOT NULL DEFAULT 0,
+            amount_g REAL NOT NULL,
+            item_order INTEGER NOT NULL DEFAULT 1,
+            FOREIGN KEY (recipe_id)
+                REFERENCES nutrition_recipes(id)
+                ON DELETE CASCADE
+        )
+        """
+    )
+
+    connection.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_nutrition_recipe_items_recipe
+        ON nutrition_recipe_items (recipe_id)
+        """
+    )
+
+    # Журнал воды: каждая запись — один добавленный объём.
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS nutrition_water_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            entry_date TEXT NOT NULL,
+            amount_ml INTEGER NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+
+    connection.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_nutrition_water_user_date
+        ON nutrition_water_logs (user_id, entry_date)
+        """
+    )
+
+    # Шаблоны приёмов пищи: сохранённый набор продуктов и блюд.
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS nutrition_meal_templates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            meal_type TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+
+    connection.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_nutrition_meal_templates_user
+        ON nutrition_meal_templates (user_id, meal_type)
+        """
+    )
+
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS nutrition_meal_template_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            template_id INTEGER NOT NULL,
+            food_id INTEGER,
+            recipe_id INTEGER,
+            name TEXT NOT NULL,
+            calories REAL NOT NULL DEFAULT 0,
+            protein REAL NOT NULL DEFAULT 0,
+            fat REAL NOT NULL DEFAULT 0,
+            carbs REAL NOT NULL DEFAULT 0,
+            amount_g REAL NOT NULL,
+            item_order INTEGER NOT NULL DEFAULT 1,
+            FOREIGN KEY (template_id)
+                REFERENCES nutrition_meal_templates(id)
+                ON DELETE CASCADE
+        )
+        """
+    )
+
+    connection.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_nutrition_meal_template_items
+        ON nutrition_meal_template_items (template_id)
         """
     )
 

@@ -215,6 +215,7 @@ def seed_full_account(client, headers) -> dict:
             "protein": 30,
             "fat": 12,
             "carbs": 35,
+            "barcode": "4601234567890",
         },
         headers=headers,
     )
@@ -222,7 +223,13 @@ def seed_full_account(client, headers) -> dict:
 
     targets = client.put(
         "/training/nutrition/targets",
-        json={"calories": 3000, "protein": 180, "fat": 90, "carbs": 320},
+        json={
+            "calories": 3000,
+            "protein": 180,
+            "fat": 90,
+            "carbs": 320,
+            "water_goal_ml": 2500,
+        },
         headers=headers,
     )
     assert targets.status_code == 200, targets.text
@@ -238,6 +245,50 @@ def seed_full_account(client, headers) -> dict:
         headers=headers,
     )
     assert entry.status_code == 200, entry.text
+
+    # Рецепт из двух порций и запись дневника по рецепту.
+    recipe = client.post(
+        "/training/nutrition/recipes",
+        json={
+            "name": "Батончиковый десерт",
+            "servings": 2,
+            "cooked_weight_g": 300,
+            "items": [{"food_id": food.json()["id"], "amount_g": 150}],
+        },
+        headers=headers,
+    )
+    assert recipe.status_code == 200, recipe.text
+
+    recipe_entry = client.post(
+        "/training/nutrition/entries",
+        json={
+            "recipe_id": recipe.json()["id"],
+            "amount_g": 150,
+            "meal_type": "dinner",
+            "entry_date": day(-1),
+        },
+        headers=headers,
+    )
+    assert recipe_entry.status_code == 200, recipe_entry.text
+
+    # Вода и шаблон приёма пищи.
+    water = client.post(
+        "/training/nutrition/water",
+        json={"entry_date": day(-1), "amount_ml": 300},
+        headers=headers,
+    )
+    assert water.status_code == 200, water.text
+
+    template = client.post(
+        "/training/nutrition/meal-templates/from-meal",
+        json={
+            "name": "Мой обед",
+            "entry_date": day(-1),
+            "meal_type": "lunch",
+        },
+        headers=headers,
+    )
+    assert template.status_code == 200, template.text
 
     # Фото прогресса.
     photo = upload_photo(
@@ -362,14 +413,43 @@ def test_export_zip_contains_all_user_data(client):
             "protein": 180,
             "fat": 90,
             "carbs": 320,
+            "water_goal_ml": 2500,
         }
         assert any(
             food["name"] == "Протеиновый батончик"
+            and food["barcode"] == "4601234567890"
             for food in nutrition["foods"]
         )
-        assert len(nutrition["entries"]) == 1
-        assert nutrition["entries"][0]["meal_type"] == "lunch"
-        assert nutrition["entries"][0]["calories"] == 380
+        assert len(nutrition["entries"]) == 2
+        lunch = next(
+            entry
+            for entry in nutrition["entries"]
+            if entry["meal_type"] == "lunch"
+        )
+        assert lunch["calories"] == 380
+        dinner = next(
+            entry
+            for entry in nutrition["entries"]
+            if entry["meal_type"] == "dinner"
+        )
+        assert dinner["recipe_id"] is not None
+        assert dinner["calories"] == 285
+
+        assert len(nutrition["recipes"]) == 1
+        recipe = nutrition["recipes"][0]
+        assert recipe["name"] == "Батончиковый десерт"
+        assert len(recipe["items"]) == 1
+        assert recipe["items"][0]["amount_g"] == 150
+
+        assert len(nutrition["water_logs"]) == 1
+        assert nutrition["water_logs"][0]["amount_ml"] == 300
+
+        assert len(nutrition["meal_templates"]) == 1
+        meal_template = nutrition["meal_templates"][0]
+        assert meal_template["name"] == "Мой обед"
+        assert meal_template["meal_type"] == "lunch"
+        assert len(meal_template["items"]) == 1
+        assert meal_template["items"][0]["food_id"] is not None
 
         assert len(document["progress_photos"]) == 1
         photo = document["progress_photos"][0]
@@ -508,7 +588,12 @@ def test_import_merge_adds_data_and_keeps_existing(client):
     assert counts["workout_sessions"] == 1
     assert counts["measurements"] == 1
     assert counts["nutrition_foods"] == 1
-    assert counts["nutrition_entries"] == 1
+    assert counts["nutrition_entries"] == 2
+    assert counts["nutrition_recipes"] == 1
+    assert counts["nutrition_recipe_items"] == 1
+    assert counts["nutrition_water"] == 1
+    assert counts["nutrition_meal_templates"] == 1
+    assert counts["nutrition_meal_template_items"] == 1
     assert counts["progress_photos"] == 1
     assert counts["calendar_events"] == 1
 
@@ -567,11 +652,40 @@ def test_import_merge_adds_data_and_keeps_existing(client):
         headers=headers,
     ).json()
     assert day_info["targets"]["calories"] == 3000
-    assert len(day_info["entries"]) == 1
-    assert day_info["entries"][0]["food_name"] == "Протеиновый батончик"
-    assert day_info["entries"][0]["food_id"] is not None
+    assert day_info["targets"]["water_goal_ml"] == 2500
+    assert len(day_info["entries"]) == 2
+    lunch = next(
+        item for item in day_info["entries"] if item["meal_type"] == "lunch"
+    )
+    assert lunch["food_name"] == "Протеиновый батончик"
+    assert lunch["food_id"] is not None
+    dinner = next(
+        item for item in day_info["entries"] if item["meal_type"] == "dinner"
+    )
+    assert dinner["recipe_id"] is not None
+    assert dinner["calories"] == 285
 
-    # Повторный merge не дублирует продукты и пропускает уже имеющиеся замеры.
+    # Рецепт, вода и шаблон приёма пищи перенеслись вместе со ссылками.
+    recipes = client.get("/training/nutrition/recipes", headers=headers).json()
+    assert [recipe["name"] for recipe in recipes] == ["Батончиковый десерт"]
+    assert recipes[0]["items"][0]["food_id"] is not None
+    assert recipes[0]["totals"]["calories"] == 570
+
+    water = client.get(
+        f"/training/nutrition/water?date={day(-1)}",
+        headers=headers,
+    ).json()
+    assert water["total_ml"] == 300
+    assert water["goal_ml"] == 2500
+
+    templates = client.get(
+        "/training/nutrition/meal-templates",
+        headers=headers,
+    ).json()
+    assert [template["name"] for template in templates] == ["Мой обед"]
+    assert templates[0]["totals"]["calories"] == 380
+
+    # Повторный merge не дублирует продукты, рецепты, воду и шаблоны.
     again = client.post(
         "/users/import",
         files={"file": ("coach-backup.zip", archive_bytes, "application/zip")},
@@ -579,9 +693,24 @@ def test_import_merge_adds_data_and_keeps_existing(client):
         headers=headers,
     )
     assert again.status_code == 200, again.text
-    assert again.json()["counts"]["nutrition_foods"] == 0
-    assert again.json()["skipped"]["measurements"] == 2
-    assert again.json()["skipped"]["avatar"] == 1
+    again_result = again.json()
+    assert again_result["counts"]["nutrition_foods"] == 0
+    assert again_result["counts"]["nutrition_recipes"] == 0
+    assert again_result["counts"]["nutrition_water"] == 0
+    assert again_result["counts"]["nutrition_meal_templates"] == 0
+    assert again_result["skipped"]["nutrition_water"] == 1
+    assert again_result["skipped"]["nutrition_meal_templates"] == 1
+    assert again_result["skipped"]["measurements"] == 2
+    assert again_result["skipped"]["avatar"] == 1
+    assert len(
+        client.get(
+            "/training/nutrition/meal-templates",
+            headers=headers,
+        ).json()
+    ) == 1
+    assert len(
+        client.get("/training/nutrition/recipes", headers=headers).json()
+    ) == 1
     assert len(
         client.get("/users/measurements", headers=headers).json()
     ) == 2
@@ -931,3 +1060,173 @@ def test_import_validation_errors(client):
     # Неудачный импорт не должен создавать данные в аккаунте.
     assert client.get("/users/measurements", headers=headers).json() == []
     assert client.get("/users/progress-photos", headers=headers).json() == []
+
+
+def test_import_rejects_invalid_extended_nutrition(client):
+    account = make_account(client, "validator2", "validator2@example.com")
+    headers = account["headers"]
+
+    cases = [
+        # Некорректный штрихкод продукта.
+        {
+            "nutrition": {
+                "foods": [{
+                    "id": 1,
+                    "name": "Продукт",
+                    "barcode": "abc",
+                }],
+            },
+        },
+        # Некорректная дата воды.
+        {
+            "nutrition": {
+                "water_logs": [{
+                    "entry_date": "14.12.2026",
+                    "amount_ml": 250,
+                }],
+            },
+        },
+        # Рецепт без ингредиентов.
+        {
+            "nutrition": {
+                "recipes": [{
+                    "id": 1,
+                    "name": "Пустой рецепт",
+                    "servings": 1,
+                    "items": [],
+                }],
+            },
+        },
+        # Дубли ID рецептов.
+        {
+            "nutrition": {
+                "recipes": [
+                    {
+                        "id": 1,
+                        "name": "Первый",
+                        "servings": 1,
+                        "items": [{
+                            "name": "Продукт",
+                            "amount_g": 100,
+                        }],
+                    },
+                    {
+                        "id": 1,
+                        "name": "Второй",
+                        "servings": 1,
+                        "items": [{
+                            "name": "Продукт",
+                            "amount_g": 100,
+                        }],
+                    },
+                ],
+            },
+        },
+        # Недопустимый приём пищи в шаблоне.
+        {
+            "nutrition": {
+                "meal_templates": [{
+                    "name": "Шаблон",
+                    "meal_type": "brunch",
+                    "items": [{
+                        "name": "Продукт",
+                        "amount_g": 100,
+                    }],
+                }],
+            },
+        },
+        # Пустой шаблон приёма пищи.
+        {
+            "nutrition": {
+                "meal_templates": [{
+                    "name": "Шаблон",
+                    "meal_type": "lunch",
+                    "items": [],
+                }],
+            },
+        },
+    ]
+
+    for overrides in cases:
+        response = post_import(
+            client,
+            headers,
+            build_zip({"coach-backup.json": manifest_bytes(**overrides)}),
+        )
+        assert response.status_code == 422, (overrides, response.text)
+
+    # Ни один неудачный импорт не создал данные.
+    assert client.get("/training/nutrition/recipes", headers=headers).json() == []
+    assert client.get(
+        "/training/nutrition/meal-templates",
+        headers=headers,
+    ).json() == []
+
+
+def test_import_old_nutrition_backup_without_new_fields(client):
+    account = make_account(client, "oldbackup", "oldbackup@example.com")
+    headers = account["headers"]
+
+    # Манифест старого формата: без штрихкодов, воды, рецептов и шаблонов.
+    archive = build_zip({
+        "coach-backup.json": manifest_bytes(
+            nutrition={
+                "foods": [{
+                    "id": 1,
+                    "name": "Старый продукт",
+                    "calories": 200,
+                    "protein": 10,
+                    "fat": 5,
+                    "carbs": 20,
+                }],
+                "targets": {
+                    "calories": 2500,
+                    "protein": 150,
+                    "fat": 80,
+                    "carbs": 300,
+                },
+                "entries": [{
+                    "food_id": 1,
+                    "entry_date": day(-1),
+                    "meal_type": "lunch",
+                    "food_name": "Старый продукт",
+                    "amount_g": 100,
+                    "calories": 200,
+                    "protein": 10,
+                    "fat": 5,
+                    "carbs": 20,
+                }],
+            },
+        ),
+    })
+
+    response = post_import(client, headers, archive, mode="replace")
+    assert response.status_code == 200, response.text
+    counts = response.json()["counts"]
+    assert counts["nutrition_foods"] == 1
+    assert counts["nutrition_targets"] == 1
+    assert counts["nutrition_entries"] == 1
+    assert counts["nutrition_recipes"] == 0
+    assert counts["nutrition_water"] == 0
+    assert counts["nutrition_meal_templates"] == 0
+
+    foods = client.get("/training/nutrition/foods", headers=headers).json()
+    assert [food["name"] for food in foods] == ["Старый продукт"]
+    assert foods[0]["barcode"] is None
+
+    day_info = client.get(
+        f"/training/nutrition/day?date={day(-1)}",
+        headers=headers,
+    ).json()
+    assert day_info["targets"]["calories"] == 2500
+    # Цель по воде получила значение по умолчанию.
+    assert day_info["targets"]["water_goal_ml"] == 2000
+    assert day_info["entries"][0]["food_id"] == foods[0]["id"]
+    assert day_info["entries"][0]["recipe_id"] is None
+
+    water = client.get(
+        f"/training/nutrition/water?date={day(-1)}",
+        headers=headers,
+    ).json()
+    assert water["total_ml"] == 0
+    assert water["goal_ml"] == 2000

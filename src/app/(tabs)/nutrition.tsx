@@ -1,7 +1,8 @@
-// Дневник питания: калории, БЖУ, приёмы пищи, продукты и цели.
+// Дневник питания: калории, БЖУ, вода, приёмы пищи, рецепты, шаблоны и цели.
 //
-// Экран полностью работает с backend: день, история, библиотека продуктов
-// и дневные цели. Все изменения сразу попадают в кэш TanStack Query.
+// Экран работает с backend: день, история, вода, библиотека продуктов,
+// рецепты, шаблоны приёмов пищи и дневные цели. Все изменения сразу
+// попадают в кэш TanStack Query.
 
 import { Ionicons } from '@expo/vector-icons'
 import {
@@ -9,7 +10,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Pressable,
   RefreshControl,
@@ -17,6 +18,14 @@ import {
   View,
 } from 'react-native'
 
+import { BarcodeScannerPanel } from '@/components/nutrition/barcode-scanner'
+import {
+  NutritionLibrarySheet,
+  type FoodFormPrefill,
+  type LibraryOpenRequest,
+  type LibraryTab,
+} from '@/components/nutrition/nutrition-library-sheet'
+import { WaterCard } from '@/components/nutrition/water-card'
 import {
   AppText,
   Badge,
@@ -34,6 +43,12 @@ import {
   Sheet,
   TextField,
 } from '@/components/ui'
+import { getCachedBarcodeProducts } from '@/lib/barcode-cache'
+import {
+  findBarcodeProduct,
+  getBarcodeProductLabel,
+  type BarcodeProduct,
+} from '@/lib/barcode-catalog'
 import {
   addDays,
   parseApiDate,
@@ -45,22 +60,35 @@ import {
   formatNumber,
   pluralize,
 } from '@/lib/format'
+import {
+  calculatePortion,
+  filterByQuery,
+  filterFoods,
+  formatWaterVolume,
+  getRecipeServingWeight,
+  MEAL_LABELS,
+} from '@/lib/nutrition'
 import { queryKeys } from '@/lib/query-keys'
 import {
+  addNutritionWater,
+  applyMealTemplate,
+  createMealTemplateFromMeal,
   createNutritionEntry,
-  createNutritionFood,
   deleteNutritionEntry,
-  deleteNutritionFood,
+  deleteNutritionWater,
+  getMealTemplates,
   getNutritionDay,
   getNutritionFoods,
   getNutritionHistory,
+  getNutritionRecipes,
+  getNutritionWater,
   saveNutritionTargets,
   updateNutritionEntry,
-  updateNutritionFood,
-  type FoodPayload,
+  type EntryPayload,
   type MealType,
   type NutritionEntry,
   type NutritionFood,
+  type NutritionRecipe,
 } from '@/services/nutrition'
 import { makeStyles, useTheme } from '@/theme'
 
@@ -70,29 +98,13 @@ const MEALS: {
   short: string
   icon: keyof typeof Ionicons.glyphMap
 }[] = [
-  { value: 'breakfast', label: 'Завтрак', short: 'Завтрак', icon: 'sunny-outline' },
-  { value: 'lunch', label: 'Обед', short: 'Обед', icon: 'restaurant-outline' },
-  { value: 'dinner', label: 'Ужин', short: 'Ужин', icon: 'moon-outline' },
-  { value: 'snack', label: 'Перекус', short: 'Перекус', icon: 'cafe-outline' },
+  { value: 'breakfast', label: MEAL_LABELS.breakfast, short: 'Завтрак', icon: 'sunny-outline' },
+  { value: 'lunch', label: MEAL_LABELS.lunch, short: 'Обед', icon: 'restaurant-outline' },
+  { value: 'dinner', label: MEAL_LABELS.dinner, short: 'Ужин', icon: 'moon-outline' },
+  { value: 'snack', label: MEAL_LABELS.snack, short: 'Перекус', icon: 'cafe-outline' },
 ]
 
-type FoodFormState = {
-  id: number | null
-  name: string
-  calories: string
-  protein: string
-  fat: string
-  carbs: string
-}
-
-const EMPTY_FOOD_FORM: FoodFormState = {
-  id: null,
-  name: '',
-  calories: '',
-  protein: '',
-  fat: '',
-  carbs: '',
-}
+type EntrySource = 'food' | 'recipe'
 
 function toNumber(value: string, fallback = 0): number {
   const parsed = Number(value.replace(',', '.').trim())
@@ -108,22 +120,28 @@ export default function NutritionScreen() {
   const today = todayApiDate()
   const [selectedDate, setSelectedDate] = useState(today)
   const [refreshing, setRefreshing] = useState(false)
+  const [cachedProducts, setCachedProducts] = useState<BarcodeProduct[]>([])
 
   // Шторка записи дневника.
   const [entrySheetVisible, setEntrySheetVisible] = useState(false)
   const [editingEntry, setEditingEntry] = useState<NutritionEntry | null>(null)
   const [entryMeal, setEntryMeal] = useState<MealType>('breakfast')
+  const [entrySource, setEntrySource] = useState<EntrySource>('food')
   const [selectedFoodId, setSelectedFoodId] = useState<number | null>(null)
+  const [selectedRecipeId, setSelectedRecipeId] = useState<number | null>(null)
   const [amount, setAmount] = useState('100')
-  const [foodSearch, setFoodSearch] = useState('')
+  const [entrySearch, setEntrySearch] = useState('')
+  const [entryScannerOpen, setEntryScannerOpen] = useState(false)
 
-  // Шторка библиотеки продуктов.
-  const [foodsSheetVisible, setFoodsSheetVisible] = useState(false)
-  const [foodForm, setFoodForm] = useState<FoodFormState>(EMPTY_FOOD_FORM)
-  const [foodFormVisible, setFoodFormVisible] = useState(false)
-  // Если продукт создают из шторки записи, после сохранения возвращаемся к ней.
-  const [returnToEntryAfterFood, setReturnToEntryAfterFood] =
-    useState(false)
+  // Шторка библиотеки: продукты, рецепты, шаблоны приёмов пищи.
+  const [libraryVisible, setLibraryVisible] = useState(false)
+  const [libraryTab, setLibraryTab] = useState<LibraryTab>('foods')
+  const [libraryRequest, setLibraryRequest] =
+    useState<LibraryOpenRequest | null>(null)
+
+  // Шторка сохранения приёма пищи как шаблона.
+  const [saveTemplateMeal, setSaveTemplateMeal] = useState<MealType | null>(null)
+  const [templateName, setTemplateName] = useState('')
 
   // Шторка целей.
   const [targetsSheetVisible, setTargetsSheetVisible] = useState(false)
@@ -132,7 +150,23 @@ export default function NutritionScreen() {
     protein: '',
     fat: '',
     carbs: '',
+    water: '',
   })
+
+  // Личный кэш штрихкодов в AsyncStorage нужен для офлайн-подсказок.
+  useEffect(() => {
+    let active = true
+
+    void getCachedBarcodeProducts().then((items) => {
+      if (active) {
+        setCachedProducts(items)
+      }
+    })
+
+    return () => {
+      active = false
+    }
+  }, [])
 
   const weekStart = useMemo(() => addDays(today, -6), [today])
 
@@ -151,10 +185,34 @@ export default function NutritionScreen() {
     queryFn: () => getNutritionHistory(weekStart, today),
   })
 
+  const waterQuery = useQuery({
+    queryKey: queryKeys.nutrition.water(selectedDate),
+    queryFn: () => getNutritionWater(selectedDate),
+  })
+
+  const recipesQuery = useQuery({
+    queryKey: queryKeys.nutrition.recipes,
+    queryFn: getNutritionRecipes,
+  })
+
+  const templatesQuery = useQuery({
+    queryKey: queryKeys.nutrition.mealTemplates,
+    queryFn: getMealTemplates,
+  })
+
   const day = dayQuery.data
+  const water = waterQuery.data
   const foods = useMemo(
     () => foodsQuery.data ?? [],
     [foodsQuery.data],
+  )
+  const recipes = useMemo(
+    () => recipesQuery.data ?? [],
+    [recipesQuery.data],
+  )
+  const mealTemplates = useMemo(
+    () => templatesQuery.data ?? [],
+    [templatesQuery.data],
   )
   const history = useMemo(
     () => historyQuery.data ?? [],
@@ -166,17 +224,20 @@ export default function NutritionScreen() {
     [foods, selectedFoodId],
   )
 
-  const filteredFoods = useMemo(() => {
-    const query = foodSearch.trim().toLowerCase()
+  const selectedRecipe = useMemo(
+    () => recipes.find((recipe) => recipe.id === selectedRecipeId) ?? null,
+    [recipes, selectedRecipeId],
+  )
 
-    if (!query) {
-      return foods
-    }
+  const filteredFoods = useMemo(
+    () => filterFoods(foods, entrySearch),
+    [foods, entrySearch],
+  )
 
-    return foods.filter((food) =>
-      food.name.toLowerCase().includes(query),
-    )
-  }, [foods, foodSearch])
+  const filteredRecipes = useMemo(
+    () => filterByQuery(recipes, entrySearch),
+    [recipes, entrySearch],
+  )
 
   const entriesByMeal = useMemo(() => {
     const map = new Map<MealType, NutritionEntry[]>()
@@ -206,14 +267,15 @@ export default function NutritionScreen() {
   }, [history])
 
   const amountValue = toNumber(amount)
-  const foodPreview = selectedFood
-    ? {
-        calories: (selectedFood.calories * amountValue) / 100,
-        protein: (selectedFood.protein * amountValue) / 100,
-        fat: (selectedFood.fat * amountValue) / 100,
-        carbs: (selectedFood.carbs * amountValue) / 100,
-      }
+  const previewPer100g =
+    entrySource === 'recipe'
+      ? selectedRecipe?.per_100g ?? null
+      : selectedFood
+  const entryPreview = previewPer100g
+    ? calculatePortion(previewPer100g, Math.max(0, amountValue))
     : null
+  const selectedSourceName =
+    entrySource === 'recipe' ? selectedRecipe?.name : selectedFood?.name
 
   function invalidateNutrition() {
     return Promise.all([
@@ -222,11 +284,70 @@ export default function NutritionScreen() {
     ])
   }
 
+  function refreshCachedProducts() {
+    void getCachedBarcodeProducts().then(setCachedProducts)
+  }
+
+  const addWaterMutation = useMutation({
+    mutationFn: (amountMl: number) => addNutritionWater(selectedDate, amountMl),
+    onSuccess: (data) => {
+      queryClient.setQueryData(queryKeys.nutrition.water(data.date), data)
+    },
+    onError: (error) => {
+      showMessage(
+        'Не удалось добавить воду',
+        error instanceof Error ? error.message : 'Попробуй ещё раз.',
+      )
+    },
+  })
+
+  const undoWaterMutation = useMutation({
+    mutationFn: (logId: number) => deleteNutritionWater(logId),
+    onSuccess: (data) => {
+      queryClient.setQueryData(queryKeys.nutrition.water(data.date), data)
+    },
+    onError: (error) => {
+      showMessage(
+        'Не удалось отменить добавление',
+        error instanceof Error ? error.message : 'Попробуй ещё раз.',
+      )
+    },
+  })
+
   const saveEntryMutation = useMutation({
     mutationFn: async () => {
+      if (!Number.isFinite(amountValue) || amountValue <= 0) {
+        throw new Error('Укажи массу порции в граммах.')
+      }
+
+      const roundedAmount = Math.max(1, Math.round(amountValue))
+
       if (editingEntry) {
-        return updateNutritionEntry(editingEntry.id, {
-          amount_g: Math.max(1, Math.round(amountValue)),
+        const payload: Partial<EntryPayload> = {
+          amount_g: roundedAmount,
+          meal_type: entryMeal,
+          entry_date: selectedDate,
+        }
+
+        if (entrySource === 'food' && selectedFoodId) {
+          payload.food_id = selectedFoodId
+          payload.recipe_id = null
+        } else if (entrySource === 'recipe' && selectedRecipeId) {
+          payload.recipe_id = selectedRecipeId
+          payload.food_id = null
+        }
+
+        return updateNutritionEntry(editingEntry.id, payload)
+      }
+
+      if (entrySource === 'recipe') {
+        if (!selectedRecipeId) {
+          throw new Error('Выбери рецепт из списка.')
+        }
+
+        return createNutritionEntry({
+          recipe_id: selectedRecipeId,
+          amount_g: roundedAmount,
           meal_type: entryMeal,
           entry_date: selectedDate,
         })
@@ -236,13 +357,9 @@ export default function NutritionScreen() {
         throw new Error('Выбери продукт из списка.')
       }
 
-      if (amountValue <= 0) {
-        throw new Error('Укажи массу продукта в граммах.')
-      }
-
       return createNutritionEntry({
         food_id: selectedFoodId,
-        amount_g: Math.round(amountValue),
+        amount_g: roundedAmount,
         meal_type: entryMeal,
         entry_date: selectedDate,
       })
@@ -274,86 +391,80 @@ export default function NutritionScreen() {
     },
   })
 
-  const saveFoodMutation = useMutation({
-    mutationFn: async () => {
-      const payload: FoodPayload = {
-        name: foodForm.name.trim(),
-        calories: toNumber(foodForm.calories),
-        protein: toNumber(foodForm.protein),
-        fat: toNumber(foodForm.fat),
-        carbs: toNumber(foodForm.carbs),
-      }
-
-      if (payload.name.length < 2) {
-        throw new Error('Название продукта слишком короткое.')
-      }
-
-      if (
-        payload.calories < 0 ||
-        payload.protein < 0 ||
-        payload.fat < 0 ||
-        payload.carbs < 0
-      ) {
-        throw new Error('Значения КБЖУ не могут быть отрицательными.')
-      }
-
-      if (foodForm.id) {
-        return updateNutritionFood(foodForm.id, payload)
-      }
-
-      return createNutritionFood(payload)
-    },
-    onSuccess: async (food) => {
-      const shouldReturnToEntry =
-        returnToEntryAfterFood && !foodForm.id
-
-      setFoodFormVisible(false)
-      setFoodForm(EMPTY_FOOD_FORM)
-
-      if (shouldReturnToEntry) {
-        // Продукт добавлен из записи дневника: сразу подставляем его.
-        setReturnToEntryAfterFood(false)
-        setSelectedFoodId(food.id)
-        setFoodSearch('')
-        setFoodsSheetVisible(false)
-        setEntrySheetVisible(true)
-      }
-
-      await queryClient.invalidateQueries({
-        queryKey: ['nutrition', 'foods'],
-      })
+  const applyTemplateMutation = useMutation({
+    mutationFn: (templateId: number) =>
+      applyMealTemplate(templateId, {
+        entry_date: selectedDate,
+        meal_type: entryMeal,
+      }),
+    onSuccess: async () => {
+      setEntrySheetVisible(false)
+      resetEntryForm()
+      await invalidateNutrition()
     },
     onError: (error) => {
       showMessage(
-        'Не удалось сохранить продукт',
+        'Не удалось добавить шаблон',
         error instanceof Error ? error.message : 'Попробуй ещё раз.',
       )
     },
   })
 
-  const deleteFoodMutation = useMutation({
-    mutationFn: (foodId: number) => deleteNutritionFood(foodId),
+  const saveTemplateMutation = useMutation({
+    mutationFn: async () => {
+      if (!saveTemplateMeal) {
+        throw new Error('Не выбран приём пищи.')
+      }
+
+      const name = templateName.trim()
+
+      if (!name) {
+        throw new Error('Укажи название шаблона.')
+      }
+
+      if (name.length > 80) {
+        throw new Error('Название шаблона слишком длинное.')
+      }
+
+      return createMealTemplateFromMeal({
+        name,
+        entry_date: selectedDate,
+        meal_type: saveTemplateMeal,
+      })
+    },
     onSuccess: async () => {
+      setSaveTemplateMeal(null)
+      setTemplateName('')
       await queryClient.invalidateQueries({
-        queryKey: ['nutrition', 'foods'],
+        queryKey: ['nutrition', 'meal-templates'],
       })
     },
     onError: (error) => {
       showMessage(
-        'Не удалось удалить продукт',
+        'Не удалось сохранить шаблон',
         error instanceof Error ? error.message : 'Попробуй ещё раз.',
       )
     },
   })
 
   const targetsMutation = useMutation({
-    mutationFn: () =>
-      saveNutritionTargets({
+    mutationFn: () => {
+      const waterGoal = Math.round(
+        toNumber(targetsForm.water, day?.targets.water_goal_ml ?? 2000),
+      )
+
+      if (waterGoal < 100 || waterGoal > 10000) {
+        throw new Error('Цель по воде должна быть от 100 до 10 000 мл.')
+      }
+
+      return saveNutritionTargets({
         calories: Math.max(1, toNumber(targetsForm.calories)),
         protein: Math.max(0, toNumber(targetsForm.protein)),
         fat: Math.max(0, toNumber(targetsForm.fat)),
         carbs: Math.max(0, toNumber(targetsForm.carbs)),
-      }),
+        water_goal_ml: waterGoal,
+      })
+    },
     onSuccess: async () => {
       setTargetsSheetVisible(false)
       await invalidateNutrition()
@@ -368,9 +479,12 @@ export default function NutritionScreen() {
 
   function resetEntryForm() {
     setEditingEntry(null)
+    setEntrySource('food')
     setSelectedFoodId(null)
-    setFoodSearch('')
+    setSelectedRecipeId(null)
+    setEntrySearch('')
     setAmount('100')
+    setEntryScannerOpen(false)
   }
 
   function openAddEntry(meal: MealType) {
@@ -382,8 +496,12 @@ export default function NutritionScreen() {
   function openEditEntry(entry: NutritionEntry) {
     setEditingEntry(entry)
     setEntryMeal(entry.meal_type)
+    setEntrySource(entry.recipe_id ? 'recipe' : 'food')
     setSelectedFoodId(entry.food_id)
+    setSelectedRecipeId(entry.recipe_id)
+    setEntrySearch('')
     setAmount(String(Math.round(entry.amount_g)))
+    setEntryScannerOpen(false)
     setEntrySheetVisible(true)
   }
 
@@ -401,35 +519,128 @@ export default function NutritionScreen() {
       protein: String(Math.round(day?.targets.protein ?? 150)),
       fat: String(Math.round(day?.targets.fat ?? 80)),
       carbs: String(Math.round(day?.targets.carbs ?? 295)),
+      water: String(Math.round(day?.targets.water_goal_ml ?? 2000)),
     })
     setTargetsSheetVisible(true)
   }
 
-  function openFoodForm(food?: NutritionFood, initialName?: string) {
-    setFoodForm(
-      food
-        ? {
-            id: food.id,
-            name: food.name,
-            calories: String(food.calories),
-            protein: String(food.protein),
-            fat: String(food.fat),
-            carbs: String(food.carbs),
-          }
-        : {
-            ...EMPTY_FOOD_FORM,
-            name: initialName?.trim() ?? '',
-          },
-    )
-    setFoodFormVisible(true)
+  function openLibrary(
+    tab: LibraryTab = 'foods',
+    request?: Omit<LibraryOpenRequest, 'id'>,
+  ) {
+    setLibraryTab(tab)
+    setLibraryRequest(request ? { ...request, id: Date.now() } : null)
+    setLibraryVisible(true)
   }
 
-  function confirmDeleteFood(food: NutritionFood) {
-    confirmAction({
-      title: 'Удалить продукт?',
-      message: `${food.name} исчезнет из библиотеки, но останется в старых записях.`,
-      onConfirm: () => deleteFoodMutation.mutate(food.id),
-    })
+  function handleCloseLibrary() {
+    setLibraryVisible(false)
+    setLibraryRequest(null)
+    refreshCachedProducts()
+  }
+
+  function handleFoodCreatedForEntry(food: NutritionFood) {
+    setLibraryVisible(false)
+    setLibraryRequest(null)
+    setEntrySource('food')
+    setSelectedFoodId(food.id)
+    setSelectedRecipeId(null)
+    setEntrySearch('')
+    setEntryScannerOpen(false)
+    setEntrySheetVisible(true)
+    refreshCachedProducts()
+  }
+
+  function handleRecipeCreatedForEntry(recipe: NutritionRecipe) {
+    setLibraryVisible(false)
+    setLibraryRequest(null)
+    setEntrySource('recipe')
+    setSelectedRecipeId(recipe.id)
+    setSelectedFoodId(null)
+    setEntrySearch('')
+    setEntryScannerOpen(false)
+
+    const servingWeight = getRecipeServingWeight(recipe)
+
+    if (servingWeight > 0) {
+      setAmount(String(servingWeight))
+    }
+
+    setEntrySheetVisible(true)
+  }
+
+  function openNewFoodFromEntry() {
+    const prefill: FoodFormPrefill = entrySearch.trim()
+      ? { name: entrySearch.trim() }
+      : {}
+
+    setEntrySheetVisible(false)
+    openLibrary('foods', { forEntry: true, foodPrefill: prefill })
+  }
+
+  function openNewRecipeFromEntry() {
+    setEntrySheetVisible(false)
+    openLibrary('recipes', { forEntry: true, recipeNew: true })
+  }
+
+  function handleEntryBarcode(barcode: string) {
+    setEntryScannerOpen(false)
+
+    // 1. Продукт уже есть в личной библиотеке — выбираем его.
+    const existingFood = foods.find((food) => food.barcode === barcode)
+
+    if (existingFood) {
+      setEntrySource('food')
+      setSelectedFoodId(existingFood.id)
+      setSelectedRecipeId(null)
+      setEntrySearch('')
+      return
+    }
+
+    // 2. Ищем в личном кэше и встроенном офлайн-каталоге.
+    const product = findBarcodeProduct(barcode, cachedProducts)
+    const foodPrefill: FoodFormPrefill = product
+      ? {
+          name: getBarcodeProductLabel(product),
+          barcode,
+          calories: product.calories,
+          protein: product.protein,
+          fat: product.fat,
+          carbs: product.carbs,
+        }
+      : { barcode }
+
+    // 3. Открываем форму нового продукта; после сохранения вернёмся в дневник.
+    setEntrySheetVisible(false)
+    openLibrary('foods', { forEntry: true, foodPrefill })
+  }
+
+  function handleSelectRecipe(recipe: NutritionRecipe) {
+    setSelectedRecipeId(recipe.id)
+
+    if (!editingEntry) {
+      const servingWeight = getRecipeServingWeight(recipe)
+
+      if (servingWeight > 0) {
+        setAmount(String(servingWeight))
+      }
+    }
+  }
+
+  function openSaveTemplate(mealType: MealType) {
+    const label =
+      MEALS.find((meal) => meal.value === mealType)?.label ?? 'Приём пищи'
+
+    setSaveTemplateMeal(mealType)
+    setTemplateName(label)
+  }
+
+  function handleUndoWater() {
+    const lastEntry = water?.entries[water.entries.length - 1]
+
+    if (lastEntry) {
+      undoWaterMutation.mutate(lastEntry.id)
+    }
   }
 
   async function handleRefresh() {
@@ -677,6 +888,16 @@ export default function NutritionScreen() {
                   </AppText>
                 </View>
 
+                {entries.length > 0 ? (
+                  <IconButton
+                    icon="bookmark-outline"
+                    size="sm"
+                    variant="ghost"
+                    onPress={() => openSaveTemplate(meal.value)}
+                    accessibilityLabel={`Сохранить «${meal.label}» как шаблон`}
+                  />
+                ) : null}
+
                 <IconButton
                   icon="add"
                   size="sm"
@@ -705,6 +926,7 @@ export default function NutritionScreen() {
                             {entry.food_name}
                           </AppText>
                           <AppText variant="caption" tone="muted">
+                            {entry.recipe_id ? 'рецепт · ' : ''}
                             {Math.round(entry.amount_g)} г · Б{' '}
                             {formatNumber(entry.protein)} · Ж{' '}
                             {formatNumber(entry.fat)} · У{' '}
@@ -733,6 +955,202 @@ export default function NutritionScreen() {
     )
   }
 
+  function renderEntryFoods() {
+    if (foodsQuery.isPending && !foodsQuery.data) {
+      return <LoadingState compact title="Загружаем продукты…" />
+    }
+
+    if (foodsQuery.isError) {
+      return (
+        <ErrorState
+          compact
+          title="Не удалось загрузить продукты"
+          description={foodsQuery.error?.message}
+          onRetry={() => void foodsQuery.refetch()}
+        />
+      )
+    }
+
+    if (foods.length === 0) {
+      return (
+        <EmptyState
+          compact
+          icon="nutrition-outline"
+          title="Библиотека пуста"
+          description="Добавь продукт с КБЖУ на 100 г или отсканируй штрихкод."
+          actionLabel="Добавить продукт"
+          onAction={openNewFoodFromEntry}
+        />
+      )
+    }
+
+    if (filteredFoods.length === 0) {
+      return (
+        <EmptyState
+          compact
+          icon="search-outline"
+          title="Ничего не нашлось"
+          description="Попробуй другое название, штрихкод или добавь новый продукт."
+          actionLabel="Новый продукт"
+          onAction={openNewFoodFromEntry}
+        />
+      )
+    }
+
+    return (
+      <ScrollView
+        style={styles.foodList}
+        nestedScrollEnabled
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        {filteredFoods.map((food) => {
+          const isSelected = food.id === selectedFoodId
+
+          return (
+            <Pressable
+              key={food.id}
+              onPress={() => setSelectedFoodId(food.id)}
+              style={[
+                styles.foodRow,
+                {
+                  borderColor: isSelected
+                    ? theme.colors.accent
+                    : theme.colors.border,
+                  backgroundColor: isSelected
+                    ? theme.colors.accentSoft
+                    : theme.colors.surface,
+                  borderRadius: theme.radii.md,
+                },
+              ]}
+            >
+              <View style={styles.flex}>
+                <AppText variant="bodyStrong" numberOfLines={1}>
+                  {food.name}
+                </AppText>
+                <AppText variant="caption" tone="muted">
+                  {food.barcode ? `${food.barcode} · ` : ''}
+                  {formatNumber(food.calories)} ккал · Б{' '}
+                  {formatNumber(food.protein)} · Ж{' '}
+                  {formatNumber(food.fat)} · У{' '}
+                  {formatNumber(food.carbs)} на 100 г
+                </AppText>
+              </View>
+
+              {isSelected ? (
+                <Ionicons
+                  name="checkmark-circle"
+                  size={20}
+                  color={theme.colors.accent}
+                />
+              ) : null}
+            </Pressable>
+          )
+        })}
+      </ScrollView>
+    )
+  }
+
+  function renderEntryRecipes() {
+    if (recipesQuery.isPending && !recipesQuery.data) {
+      return <LoadingState compact title="Загружаем рецепты…" />
+    }
+
+    if (recipesQuery.isError) {
+      return (
+        <ErrorState
+          compact
+          title="Не удалось загрузить рецепты"
+          description={recipesQuery.error?.message}
+          onRetry={() => void recipesQuery.refetch()}
+        />
+      )
+    }
+
+    if (recipes.length === 0) {
+      return (
+        <EmptyState
+          compact
+          icon="restaurant-outline"
+          title="Пока нет рецептов"
+          description="Создай рецепт из продуктов — КБЖУ посчитается автоматически."
+          actionLabel="Новый рецепт"
+          onAction={openNewRecipeFromEntry}
+        />
+      )
+    }
+
+    if (filteredRecipes.length === 0) {
+      return (
+        <EmptyState
+          compact
+          icon="search-outline"
+          title="Ничего не нашлось"
+          description="Попробуй другое название рецепта или создай новый."
+          actionLabel="Новый рецепт"
+          onAction={openNewRecipeFromEntry}
+        />
+      )
+    }
+
+    return (
+      <ScrollView
+        style={styles.foodList}
+        nestedScrollEnabled
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        {filteredRecipes.map((recipe) => {
+          const isSelected = recipe.id === selectedRecipeId
+
+          return (
+            <Pressable
+              key={recipe.id}
+              onPress={() => handleSelectRecipe(recipe)}
+              style={[
+                styles.foodRow,
+                {
+                  borderColor: isSelected
+                    ? theme.colors.accent
+                    : theme.colors.border,
+                  backgroundColor: isSelected
+                    ? theme.colors.accentSoft
+                    : theme.colors.surface,
+                  borderRadius: theme.radii.md,
+                },
+              ]}
+            >
+              <View style={styles.flex}>
+                <AppText variant="bodyStrong" numberOfLines={1}>
+                  {recipe.name}
+                </AppText>
+                <AppText variant="caption" tone="muted">
+                  На 100 г: {formatNumber(recipe.per_100g.calories)} ккал · Б{' '}
+                  {formatNumber(recipe.per_100g.protein)} · Ж{' '}
+                  {formatNumber(recipe.per_100g.fat)} · У{' '}
+                  {formatNumber(recipe.per_100g.carbs)}
+                </AppText>
+                <AppText variant="caption" tone="muted">
+                  Порция {formatNumber(recipe.servings)}{' '}
+                  {pluralize(recipe.servings, ['порция', 'порции', 'порций'])} ·{' '}
+                  {formatNumber(recipe.per_serving.calories)} ккал
+                </AppText>
+              </View>
+
+              {isSelected ? (
+                <Ionicons
+                  name="checkmark-circle"
+                  size={20}
+                  color={theme.colors.accent}
+                />
+              ) : null}
+            </Pressable>
+          )
+        })}
+      </ScrollView>
+    )
+  }
+
   return (
     <Screen
       refreshControl={
@@ -755,11 +1173,8 @@ export default function NutritionScreen() {
 
         <IconButton
           icon="book-outline"
-          onPress={() => {
-            setReturnToEntryAfterFood(false)
-            setFoodsSheetVisible(true)
-          }}
-          accessibilityLabel="Библиотека продуктов"
+          onPress={() => openLibrary('foods')}
+          accessibilityLabel="Библиотека: продукты, рецепты и шаблоны"
           variant="surface"
         />
 
@@ -801,13 +1216,25 @@ export default function NutritionScreen() {
       </View>
 
       {renderCaloriesCard()}
+
+      <WaterCard
+        water={water}
+        isPending={waterQuery.isPending}
+        isError={waterQuery.isError}
+        adding={addWaterMutation.isPending}
+        undoing={undoWaterMutation.isPending}
+        onAdd={(amountMl) => addWaterMutation.mutate(amountMl)}
+        onUndo={handleUndoWater}
+        onRetry={() => void waterQuery.refetch()}
+      />
+
       {renderHistoryStrip()}
       {renderMeals()}
 
       <Card style={styles.goalsCard}>
         <SectionHeader
           title="Дневные цели"
-          subtitle="Калории и БЖУ, к которым ты идёшь"
+          subtitle="Калории, БЖУ и вода, к которым ты идёшь"
           actionLabel="Изменить"
           onActionPress={openTargets}
         />
@@ -815,21 +1242,44 @@ export default function NutritionScreen() {
         {day ? (
           <View style={styles.goalsGrid}>
             {[
-              { label: 'Калории', value: day.targets.calories, unit: 'ккал' },
-              { label: 'Белки', value: day.targets.protein, unit: 'г' },
-              { label: 'Жиры', value: day.targets.fat, unit: 'г' },
-              { label: 'Углеводы', value: day.targets.carbs, unit: 'г' },
+              {
+                label: 'Калории',
+                value: formatNumber(day.targets.calories),
+                unit: 'ккал',
+              },
+              {
+                label: 'Белки',
+                value: formatNumber(day.targets.protein),
+                unit: 'г',
+              },
+              {
+                label: 'Жиры',
+                value: formatNumber(day.targets.fat),
+                unit: 'г',
+              },
+              {
+                label: 'Углеводы',
+                value: formatNumber(day.targets.carbs),
+                unit: 'г',
+              },
+              {
+                label: 'Вода',
+                value: formatWaterVolume(day.targets.water_goal_ml),
+                unit: '',
+              },
             ].map((goal) => (
               <View key={goal.label} style={styles.goalCell}>
                 <AppText variant="overline" tone="muted">
                   {goal.label}
                 </AppText>
                 <AppText variant="bodyStrong">
-                  {formatNumber(goal.value)}
-                  <AppText variant="caption" tone="muted">
-                    {' '}
-                    {goal.unit}
-                  </AppText>
+                  {goal.value}
+                  {goal.unit ? (
+                    <AppText variant="caption" tone="muted">
+                      {' '}
+                      {goal.unit}
+                    </AppText>
+                  ) : null}
                 </AppText>
               </View>
             ))}
@@ -884,98 +1334,115 @@ export default function NutritionScreen() {
           />
         </View>
 
-        {!editingEntry ? (
+        {entryScannerOpen ? (
+          <BarcodeScannerPanel
+            onDetected={handleEntryBarcode}
+            onCancel={() => setEntryScannerOpen(false)}
+          />
+        ) : (
           <>
+            <View style={styles.fieldBlock}>
+              <AppText variant="overline" tone="secondary">
+                ЧТО ДОБАВЛЯЕМ
+              </AppText>
+
+              <SegmentedControl<EntrySource>
+                options={[
+                  { value: 'food', label: 'Продукт' },
+                  { value: 'recipe', label: 'Рецепт' },
+                ]}
+                value={entrySource}
+                onChange={(source) => {
+                  setEntrySource(source)
+                  setEntrySearch('')
+                }}
+              />
+            </View>
+
+            <Button
+              label="Сканировать штрихкод"
+              icon="barcode-outline"
+              variant="soft"
+              fullWidth
+              onPress={() => setEntryScannerOpen(true)}
+            />
+
+            {!editingEntry && mealTemplates.length > 0 ? (
+              <View style={styles.fieldBlock}>
+                <AppText variant="overline" tone="secondary">
+                  ШАБЛОНЫ ПРИЁМОВ
+                </AppText>
+
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.templateChips}
+                >
+                  {mealTemplates.map((template) => {
+                    const isApplying =
+                      applyTemplateMutation.isPending &&
+                      applyTemplateMutation.variables === template.id
+
+                    return (
+                      <Pressable
+                        key={template.id}
+                        onPress={() =>
+                          applyTemplateMutation.mutate(template.id)
+                        }
+                        disabled={applyTemplateMutation.isPending}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Добавить шаблон ${template.name}`}
+                        style={({ pressed }) => [
+                          styles.templateChip,
+                          {
+                            borderColor: theme.colors.border,
+                            backgroundColor: theme.colors.input,
+                            borderRadius: theme.radii.pill,
+                            opacity: applyTemplateMutation.isPending
+                              ? 0.5
+                              : pressed
+                                ? 0.75
+                                : 1,
+                          },
+                        ]}
+                      >
+                        <Ionicons
+                          name={
+                            isApplying ? 'hourglass-outline' : 'bookmark-outline'
+                          }
+                          size={14}
+                          color={theme.colors.accent}
+                        />
+                        <AppText variant="label">{template.name}</AppText>
+                        <AppText variant="caption" tone="muted">
+                          {formatNumber(Math.round(template.totals.calories))} ккал
+                        </AppText>
+                      </Pressable>
+                    )
+                  })}
+                </ScrollView>
+              </View>
+            ) : null}
+
             <TextField
-              label="Поиск продукта"
-              value={foodSearch}
-              onChangeText={setFoodSearch}
-              placeholder="Например: творог"
+              label={
+                entrySource === 'recipe' ? 'Поиск рецепта' : 'Поиск продукта'
+              }
+              value={entrySearch}
+              onChangeText={setEntrySearch}
+              placeholder={
+                entrySource === 'recipe'
+                  ? 'Например: омлет'
+                  : 'Название или штрихкод'
+              }
               rightIcon="search"
             />
 
-            {foodsQuery.isPending ? (
-              <LoadingState compact title="Загружаем продукты…" />
-            ) : foods.length === 0 ? (
-              <EmptyState
-                compact
-                icon="nutrition-outline"
-                title="Библиотека пуста"
-                description="Сначала добавь продукт с КБЖУ на 100 г."
-                actionLabel="Добавить продукт"
-                onAction={() => {
-                  setEntrySheetVisible(false)
-                  setFoodsSheetVisible(true)
-                  setReturnToEntryAfterFood(true)
-                  openFoodForm(undefined, foodSearch)
-                }}
-              />
-            ) : filteredFoods.length === 0 ? (
-              <EmptyState
-                compact
-                icon="search-outline"
-                title="Ничего не нашлось"
-                description="Попробуй другое название или добавь продукт."
-                actionLabel="Новый продукт"
-                onAction={() => {
-                  setEntrySheetVisible(false)
-                  setFoodsSheetVisible(true)
-                  setReturnToEntryAfterFood(true)
-                  openFoodForm(undefined, foodSearch)
-                }}
-              />
-            ) : (
-              <ScrollView
-                style={styles.foodList}
-                nestedScrollEnabled
-                showsVerticalScrollIndicator={false}
-              >
-                {filteredFoods.map((food) => {
-                  const isSelected = food.id === selectedFoodId
-
-                  return (
-                    <Pressable
-                      key={food.id}
-                      onPress={() => setSelectedFoodId(food.id)}
-                      style={[
-                        styles.foodRow,
-                        {
-                          borderColor: isSelected
-                            ? theme.colors.accent
-                            : theme.colors.border,
-                          backgroundColor: isSelected
-                            ? theme.colors.accentSoft
-                            : theme.colors.surface,
-                          borderRadius: theme.radii.md,
-                        },
-                      ]}
-                    >
-                      <View style={styles.flex}>
-                        <AppText variant="bodyStrong" numberOfLines={1}>
-                          {food.name}
-                        </AppText>
-                        <AppText variant="caption" tone="muted">
-                          {formatNumber(food.calories)} ккал · Б{' '}
-                          {formatNumber(food.protein)} · Ж{' '}
-                          {formatNumber(food.fat)} · У{' '}
-                          {formatNumber(food.carbs)} на 100 г
-                        </AppText>
-                      </View>
-
-                      {isSelected ? (
-                        <Ionicons
-                          name="checkmark-circle"
-                          size={20}
-                          color={theme.colors.accent}
-                        />
-                      ) : null}
-                    </Pressable>
-                  )
-                })}
-              </ScrollView>
-            )}
+            {entrySource === 'food'
+              ? renderEntryFoods()
+              : renderEntryRecipes()}
           </>
-        ) : null}
+        )}
 
         <TextField
           label={editingEntry ? 'Масса, г' : 'Масса порции, г'}
@@ -985,7 +1452,7 @@ export default function NutritionScreen() {
           keyboardType="numeric"
         />
 
-        {foodPreview ? (
+        {entryPreview ? (
           <View
             style={[
               styles.previewCard,
@@ -996,18 +1463,19 @@ export default function NutritionScreen() {
             ]}
           >
             <AppText variant="caption" tone="secondary">
-              Расчёт для {Math.max(0, Math.round(amountValue))} г
+              {selectedSourceName ? `${selectedSourceName} · ` : ''}
+              расчёт для {Math.max(0, Math.round(amountValue))} г
             </AppText>
 
             <View style={styles.previewRow}>
               {[
                 {
                   label: 'Ккал',
-                  value: foodPreview.calories,
+                  value: entryPreview.calories,
                 },
-                { label: 'Б', value: foodPreview.protein },
-                { label: 'Ж', value: foodPreview.fat },
-                { label: 'У', value: foodPreview.carbs },
+                { label: 'Б', value: entryPreview.protein },
+                { label: 'Ж', value: entryPreview.fat },
+                { label: 'У', value: entryPreview.carbs },
               ].map((item) => (
                 <View key={item.label} style={styles.previewCell}>
                   <AppText variant="overline" tone="muted">
@@ -1023,147 +1491,41 @@ export default function NutritionScreen() {
         ) : null}
       </Sheet>
 
-      {/* Шторка библиотеки продуктов */}
+      {/* Шторка сохранения приёма пищи как шаблона */}
       <Sheet
-        visible={foodsSheetVisible}
+        visible={saveTemplateMeal !== null}
         onClose={() => {
-          setFoodsSheetVisible(false)
-          setFoodFormVisible(false)
-          setFoodForm(EMPTY_FOOD_FORM)
-          setReturnToEntryAfterFood(false)
+          setSaveTemplateMeal(null)
+          setTemplateName('')
         }}
-        title={foodFormVisible ? 'Продукт' : 'Библиотека продуктов'}
+        title="Сохранить как шаблон"
         subtitle={
-          foodFormVisible
-            ? 'КБЖУ указывай на 100 граммов'
-            : `${foods.length} ${pluralize(foods.length, [
-                'продукт',
-                'продукта',
-                'продуктов',
-              ])}`
+          saveTemplateMeal
+            ? `${MEALS.find((meal) => meal.value === saveTemplateMeal)?.label ?? ''} · ${formatDate(selectedDate)}`
+            : undefined
         }
         footer={
-          foodFormVisible ? (
-            <Button
-              label={foodForm.id ? 'Сохранить' : 'Добавить продукт'}
-              fullWidth
-              loading={saveFoodMutation.isPending}
-              onPress={() => saveFoodMutation.mutate()}
-            />
-          ) : (
-            <Button
-              label="Новый продукт"
-              icon="add"
-              fullWidth
-              onPress={() => {
-                setReturnToEntryAfterFood(false)
-                openFoodForm()
-              }}
-            />
-          )
+          <Button
+            label="Сохранить шаблон"
+            icon="bookmark-outline"
+            fullWidth
+            loading={saveTemplateMutation.isPending}
+            onPress={() => saveTemplateMutation.mutate()}
+          />
         }
       >
-        {foodFormVisible ? (
-          <>
-            <TextField
-              label="Название"
-              value={foodForm.name}
-              onChangeText={(value) =>
-                setFoodForm((form) => ({ ...form, name: value }))
-              }
-              placeholder="Например: греческий йогурт"
-              autoCapitalize="sentences"
-              maxLength={80}
-            />
+        <TextField
+          label="Название шаблона"
+          value={templateName}
+          onChangeText={setTemplateName}
+          placeholder="Например: Мой завтрак"
+          maxLength={80}
+        />
 
-            <View style={styles.formGrid}>
-              <TextField
-                label="Ккал"
-                value={foodForm.calories}
-                onChangeText={(value) =>
-                  setFoodForm((form) => ({ ...form, calories: value }))
-                }
-                keyboardType="numeric"
-                placeholder="0"
-                style={styles.formInput}
-              />
-              <TextField
-                label="Белки, г"
-                value={foodForm.protein}
-                onChangeText={(value) =>
-                  setFoodForm((form) => ({ ...form, protein: value }))
-                }
-                keyboardType="numeric"
-                placeholder="0"
-                style={styles.formInput}
-              />
-              <TextField
-                label="Жиры, г"
-                value={foodForm.fat}
-                onChangeText={(value) =>
-                  setFoodForm((form) => ({ ...form, fat: value }))
-                }
-                keyboardType="numeric"
-                placeholder="0"
-                style={styles.formInput}
-              />
-              <TextField
-                label="Углеводы, г"
-                value={foodForm.carbs}
-                onChangeText={(value) =>
-                  setFoodForm((form) => ({ ...form, carbs: value }))
-                }
-                keyboardType="numeric"
-                placeholder="0"
-                style={styles.formInput}
-              />
-            </View>
-          </>
-        ) : foodsQuery.isPending ? (
-          <LoadingState compact title="Загружаем продукты…" />
-        ) : foods.length === 0 ? (
-          <EmptyState
-            compact
-            icon="nutrition-outline"
-            title="Пока пусто"
-            description="Добавь продукты, которые часто ешь — потом будет быстрее."
-            actionLabel="Добавить продукт"
-            onAction={() => openFoodForm()}
-          />
-        ) : (
-          <View style={styles.foodLibraryList}>
-            {foods.map((food, index) => (
-              <View key={food.id}>
-                {index > 0 ? <Divider /> : null}
-
-                <View style={styles.foodLibraryRow}>
-                  <Pressable
-                    style={styles.flex}
-                    onPress={() => openFoodForm(food)}
-                  >
-                    <AppText variant="bodyStrong" numberOfLines={1}>
-                      {food.name}
-                    </AppText>
-                    <AppText variant="caption" tone="muted">
-                      {formatNumber(food.calories)} ккал · Б{' '}
-                      {formatNumber(food.protein)} · Ж{' '}
-                      {formatNumber(food.fat)} · У{' '}
-                      {formatNumber(food.carbs)} / 100 г
-                    </AppText>
-                  </Pressable>
-
-                  <IconButton
-                    icon="trash-outline"
-                    size="sm"
-                    variant="ghost"
-                    onPress={() => confirmDeleteFood(food)}
-                    accessibilityLabel="Удалить продукт"
-                  />
-                </View>
-              </View>
-            ))}
-          </View>
-        )}
+        <AppText variant="caption" tone="muted">
+          В шаблон попадут все блюда этого приёма пищи. Потом его можно
+          добавить в дневник в один тап.
+        </AppText>
       </Sheet>
 
       {/* Шторка целей */}
@@ -1171,7 +1533,7 @@ export default function NutritionScreen() {
         visible={targetsSheetVisible}
         onClose={() => setTargetsSheetVisible(false)}
         title="Дневные цели"
-        subtitle="Нормы калорий и БЖУ"
+        subtitle="Нормы калорий, БЖУ и воды"
         footer={
           <Button
             label="Сохранить цели"
@@ -1221,11 +1583,35 @@ export default function NutritionScreen() {
           />
         </View>
 
+        <TextField
+          label="Вода, мл"
+          value={targetsForm.water}
+          onChangeText={(value) =>
+            setTargetsForm((form) => ({ ...form, water: value }))
+          }
+          keyboardType="numeric"
+          placeholder="2000"
+          hint="От 100 до 10 000 мл в день"
+        />
+
         <AppText variant="caption" tone="muted">
           Ориентир: белки 1,6–2,2 г на кг веса, жиры не ниже 0,8 г на кг.
           Значения можно менять в любой момент.
         </AppText>
       </Sheet>
+
+      {/* Шторка библиотеки продуктов, рецептов и шаблонов */}
+      {libraryVisible ? (
+        <NutritionLibrarySheet
+          visible
+          selectedDate={selectedDate}
+          initialTab={libraryTab}
+          openRequest={libraryRequest}
+          onClose={handleCloseLibrary}
+          onFoodCreatedForEntry={handleFoodCreatedForEntry}
+          onRecipeCreatedForEntry={handleRecipeCreatedForEntry}
+        />
+      ) : null}
     </Screen>
   )
 }
@@ -1323,7 +1709,7 @@ const useStyles = makeStyles((theme) => ({
   mealHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing.md,
+    gap: theme.spacing.sm,
   },
   mealIcon: {
     width: 38,
@@ -1331,6 +1717,7 @@ const useStyles = makeStyles((theme) => ({
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
+    marginRight: 4,
   },
   entriesList: {
     gap: 0,
@@ -1362,6 +1749,19 @@ const useStyles = makeStyles((theme) => ({
   fieldBlock: {
     gap: theme.spacing.sm,
   },
+  templateChips: {
+    flexDirection: 'row',
+    gap: theme.spacing.sm,
+    paddingRight: theme.spacing.md,
+  },
+  templateChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: 1,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: 8,
+  },
   foodList: {
     maxHeight: 240,
   },
@@ -1389,19 +1789,5 @@ const useStyles = makeStyles((theme) => ({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.md,
-  },
-  formInput: {
-    minWidth: 120,
-    flexGrow: 1,
-    flexBasis: '45%',
-  },
-  foodLibraryList: {
-    gap: 0,
-  },
-  foodLibraryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-    paddingVertical: 10,
   },
 }))

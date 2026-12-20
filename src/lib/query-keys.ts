@@ -53,6 +53,9 @@ export const queryKeys = {
     foods: (search: string) => ['nutrition', 'foods', search] as const,
     history: (from: string, to: string) =>
       ['nutrition', 'history', from, to] as const,
+    water: (date: string) => ['nutrition', 'water', date] as const,
+    recipes: ['nutrition', 'recipes'] as const,
+    mealTemplates: ['nutrition', 'meal-templates'] as const,
   },
   calendar: {
     all: ['calendar'] as const,
