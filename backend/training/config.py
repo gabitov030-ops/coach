@@ -67,6 +67,16 @@ DATABASE_PATH = _env_path("COACH_DATABASE_PATH", BASE_DIR / "coach.db")
 
 UPLOADS_DIR = _env_path("COACH_UPLOADS_DIR", BASE_DIR / "uploads")
 
+# Секрет для запуска рассылки push-напоминаний по расписанию (cron).
+# Если пустой — эндпоинт /notifications/run отключён.
+PUSH_CRON_SECRET = os.getenv("COACH_PUSH_CRON_SECRET", "").strip()
+
+# Адрес Expo Push API. Можно подменить в тестах или приватном прокси.
+EXPO_PUSH_API_URL = os.getenv(
+    "COACH_EXPO_PUSH_URL",
+    "https://exp.host/--/api/v2/push/send",
+).strip()
+
 CORS_ORIGINS = [
     origin.strip().rstrip("/")
     for origin in os.getenv(

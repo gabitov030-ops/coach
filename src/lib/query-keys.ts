@@ -65,4 +65,8 @@ export const queryKeys = {
   motivation: {
     overview: ['motivation'] as const,
   },
+  notifications: {
+    settings: ['notifications', 'settings'] as const,
+    permission: ['notifications', 'permission'] as const,
+  },
 } as const

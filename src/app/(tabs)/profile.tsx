@@ -10,14 +10,14 @@ import { Image } from 'expo-image'
 import * as ImagePicker from 'expo-image-picker'
 import Constants from 'expo-constants'
 import { useRouter } from 'expo-router'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   Pressable,
   RefreshControl,
-  Switch,
   View,
 } from 'react-native'
 
+import { NotificationSettingsSheet } from '@/components/notification-settings-sheet'
 import {
   AppText,
   Badge,
@@ -36,7 +36,6 @@ import {
 } from '@/components/ui'
 import { resolveMediaUrl } from '@/config/api'
 import { useAuth } from '@/contexts/auth-context'
-import { addDays, todayApiDate } from '@/lib/dates'
 import { confirmAction, showMessage } from '@/lib/dialogs'
 import { getInitial, formatDecimal, formatRelativeDate } from '@/lib/format'
 import {
@@ -54,15 +53,8 @@ import {
   changePassword,
   deleteAccount,
 } from '@/services/auth'
-import { getCalendarEvents } from '@/services/calendar'
 import { getMeasurements } from '@/services/measurements'
 import { getProgressPhotos } from '@/services/progress-photos'
-import {
-  getNotificationsEnabled,
-  requestNotificationPermission,
-  setNotificationsEnabled,
-  syncWorkoutReminders,
-} from '@/services/notifications'
 import {
   deleteAvatar,
   getProfile,
@@ -135,17 +127,9 @@ export default function ProfileScreen() {
   const { user, signOut } = useAuth()
   const { mode, setMode } = useThemeSettings()
 
-  const today = todayApiDate()
-
   const profileQuery = useQuery({
     queryKey: queryKeys.profile.details,
     queryFn: getProfile,
-  })
-
-  const remindersQuery = useQuery({
-    queryKey: queryKeys.calendar.range(today, addDays(today, 30)),
-    queryFn: () => getCalendarEvents(today, addDays(today, 30)),
-    staleTime: 60_000,
   })
 
   const measurementsQuery = useQuery({
@@ -188,27 +172,10 @@ export default function ProfileScreen() {
   const [deleteVisible, setDeleteVisible] = useState(false)
   const [deletePassword, setDeletePassword] = useState('')
 
-  const [notificationsOn, setNotificationsOn] = useState(false)
+  // Настройки push-уведомлений в отдельной шторке.
+  const [notificationsVisible, setNotificationsVisible] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
-
-  useEffect(() => {
-    let mounted = true
-
-    getNotificationsEnabled()
-      .then((enabled) => {
-        if (mounted) {
-          setNotificationsOn(enabled)
-        }
-      })
-      .catch(() => {
-        // Настройка не критична.
-      })
-
-    return () => {
-      mounted = false
-    }
-  }, [])
 
   const avatarUrl = resolveMediaUrl(profile?.avatar_url)
 
@@ -404,24 +371,6 @@ export default function ProfileScreen() {
       message: 'Можно будет загрузить новое.',
       onConfirm: () => deleteAvatarMutation.mutate(),
     })
-  }
-
-  async function handleToggleNotifications(next: boolean) {
-    if (next) {
-      const allowed = await requestNotificationPermission()
-
-      if (!allowed) {
-        showMessage(
-          'Уведомления запрещены',
-          'Разреши уведомления Coach в настройках устройства.',
-        )
-        return
-      }
-    }
-
-    setNotificationsOn(next)
-    await setNotificationsEnabled(next)
-    await syncWorkoutReminders(remindersQuery.data ?? [], next)
   }
 
   async function handleSignOut() {
@@ -760,37 +709,12 @@ export default function ProfileScreen() {
         <SectionHeader title="Настройки" />
 
         <Card padding="sm">
-          <View style={styles.switchRow}>
-            <View
-              style={[
-                styles.settingIcon,
-                { backgroundColor: theme.colors.accentSoft },
-              ]}
-            >
-              <Ionicons
-                name="notifications-outline"
-                size={18}
-                color={theme.colors.accent}
-              />
-            </View>
-
-            <View style={styles.flex}>
-              <AppText variant="bodyStrong">Напоминания о тренировках</AppText>
-              <AppText variant="caption" tone="muted">
-                Локальное уведомление в 09:00 в день занятия
-              </AppText>
-            </View>
-
-            <Switch
-              value={notificationsOn}
-              onValueChange={handleToggleNotifications}
-              trackColor={{
-                true: theme.colors.accent,
-                false: theme.colors.borderStrong,
-              }}
-              thumbColor={theme.colors.surface}
-            />
-          </View>
+          <ListRow
+            icon="notifications-outline"
+            title="Уведомления"
+            subtitle="Тренировки, вода и питание — push от Coach"
+            onPress={() => setNotificationsVisible(true)}
+          />
 
           <Divider />
 
@@ -1109,6 +1033,12 @@ export default function ProfileScreen() {
         />
       </Sheet>
 
+      {/* Настройки уведомлений */}
+      <NotificationSettingsSheet
+        visible={notificationsVisible}
+        onClose={() => setNotificationsVisible(false)}
+      />
+
       {/* Удаление аккаунта */}
       <Sheet
         visible={deleteVisible}
@@ -1232,20 +1162,6 @@ const useStyles = makeStyles((theme) => ({
   },
   themeCard: {
     gap: theme.spacing.md,
-  },
-  switchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.md,
-    paddingVertical: 10,
-    paddingHorizontal: theme.spacing.sm,
-  },
-  settingIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   footer: {
     alignItems: 'center',

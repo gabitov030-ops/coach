@@ -19,6 +19,7 @@ from history.sessions import router as sessions_router
 from history.nutrition_extras import router as nutrition_extras_router
 from history.statistics import router as statistics_router
 from history.motivation import router as motivation_router
+from training.notifications import router as notifications_router
 
 
 # Готовим базу и папку загрузок при старте приложения.
@@ -127,6 +128,12 @@ app.include_router(
     motivation_router,
     prefix="/training",
     tags=["Motivation"]
+)
+
+app.include_router(
+    notifications_router,
+    prefix="/notifications",
+    tags=["Notifications"]
 )
 
 

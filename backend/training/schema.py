@@ -318,9 +318,78 @@ def ensure_progress_photo_tables(connection):
     )
 
 
+# Push-уведомления: устройства, настройки напоминаний и журнал отправок.
+# Журнал не даёт отправить одно и то же напоминание дважды за день.
+def ensure_push_notification_tables(connection):
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS push_devices (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            token TEXT NOT NULL UNIQUE,
+            platform TEXT NOT NULL DEFAULT 'android',
+            device_name TEXT NOT NULL DEFAULT '',
+            app_version TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+        """
+    )
+
+    connection.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_push_devices_user
+        ON push_devices (user_id)
+        """
+    )
+
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS push_preferences (
+            user_id INTEGER PRIMARY KEY,
+            workouts_enabled INTEGER NOT NULL DEFAULT 0,
+            water_enabled INTEGER NOT NULL DEFAULT 0,
+            meals_enabled INTEGER NOT NULL DEFAULT 0,
+            workout_reminder_hour INTEGER NOT NULL DEFAULT 9,
+            water_start_hour INTEGER NOT NULL DEFAULT 10,
+            water_end_hour INTEGER NOT NULL DEFAULT 20,
+            water_interval_hours INTEGER NOT NULL DEFAULT 2,
+            breakfast_hour INTEGER NOT NULL DEFAULT 9,
+            lunch_hour INTEGER NOT NULL DEFAULT 13,
+            dinner_hour INTEGER NOT NULL DEFAULT 19,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+        """
+    )
+
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS push_notification_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            slot TEXT NOT NULL,
+            local_date TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (user_id, kind, slot, local_date)
+        )
+        """
+    )
+
+    connection.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_push_log_date
+        ON push_notification_log (local_date)
+        """
+    )
+
+
 # Создаём все дополнительные таблицы разом.
 def ensure_optional_tables(connection):
     ensure_workout_calendar_table(connection)
     ensure_nutrition_tables(connection)
     ensure_measurement_tables(connection)
     ensure_progress_photo_tables(connection)
+    ensure_push_notification_tables(connection)

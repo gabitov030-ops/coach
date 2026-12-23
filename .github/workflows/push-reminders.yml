@@ -1,0 +1,49 @@
+name: Push reminders
+
+on:
+  schedule:
+    # Каждые 15 минут: backend сам выбирает пользователей, у которых
+    # локальный час совпал со слотом напоминания.
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Только показать, что будет отправлено"
+        type: boolean
+        default: false
+
+concurrency:
+  group: push-reminders
+  cancel-in-progress: false
+
+jobs:
+  run:
+    name: Отправить push-напоминания
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Вызвать /notifications/run
+        env:
+          API_URL: ${{ vars.COACH_API_URL || 'https://coach-api-gabitov.fly.dev' }}
+          PUSH_SECRET: ${{ secrets.COACH_PUSH_CRON_SECRET }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ -z "$PUSH_SECRET" ]; then
+            echo "Не задан GitHub secret COACH_PUSH_CRON_SECRET" >&2
+            exit 1
+          fi
+
+          QUERY=""
+          if [ "$DRY_RUN" = "true" ]; then
+            QUERY="?dry_run=true"
+          fi
+
+          # Машина на Fly может засыпать, поэтому даём время на холодный старт
+          # и повторяем запрос при сетевой ошибке или 5xx.
+          curl --silent --show-error --fail-with-body \
+            --max-time 90 \
+            --retry 2 --retry-delay 5 --retry-all-errors \
+            -X POST "${API_URL}/notifications/run${QUERY}" \
+            -H "X-Push-Secret: ${PUSH_SECRET}"
+          echo

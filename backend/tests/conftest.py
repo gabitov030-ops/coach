@@ -14,6 +14,7 @@ os.environ["COACH_ENV"] = "test"
 os.environ["COACH_SECRET_KEY"] = "pytest-only-secret-key-0123456789abcdef"
 os.environ["COACH_DATABASE_PATH"] = str(TEST_ROOT / "coach.db")
 os.environ["COACH_UPLOADS_DIR"] = str(TEST_ROOT / "uploads")
+os.environ["COACH_PUSH_CRON_SECRET"] = "pytest-push-secret"
 
 import pytest
 from fastapi.testclient import TestClient
@@ -45,6 +46,9 @@ TABLES = [
     "nutrition_targets",
     "body_measurements",
     "progress_photos",
+    "push_notification_log",
+    "push_preferences",
+    "push_devices",
     "workout_exercises",
     "workout_days",
     "workout_programs",

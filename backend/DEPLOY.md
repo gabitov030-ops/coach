@@ -28,6 +28,8 @@ fly deploy
 - постоянный диск/volume, смонтированный в `/data`;
 - секрет `COACH_SECRET_KEY` — сгенерировать:
   `python -c "import secrets; print(secrets.token_urlsafe(48))"`;
+- секрет `COACH_PUSH_CRON_SECRET` — для рассылки push-напоминаний по cron
+  (`POST /notifications/run`, подробности в `docs/PUSH_NOTIFICATIONS.md`);
 - после деплоя прописать публичный `https://...` адрес в мобильном приложении:
   `EXPO_PUBLIC_API_URL` в `.env` или в EAS Environment.
 
@@ -46,6 +48,7 @@ fly launch --no-deploy
 ```bat
 fly volumes create coach_data --size 1 --region fra
 fly secrets set COACH_SECRET_KEY=вставь_сгенерированный_ключ
+fly secrets set COACH_PUSH_CRON_SECRET=вставь_секрет_push_рассылки
 fly deploy
 ```
 
@@ -66,6 +69,7 @@ curl https://coach-api.fly.dev/health
 5. Variables:
    - `COACH_ENV=production`
    - `COACH_SECRET_KEY=...`
+   - `COACH_PUSH_CRON_SECRET=...`
    - `COACH_DATABASE_PATH=/data/coach.db`
    - `COACH_UPLOADS_DIR=/data/uploads`
 6. Сгенерируй публичный домен и проверь `/health`.
@@ -79,6 +83,7 @@ curl https://coach-api.fly.dev/health
 4. Environment:
    - `COACH_ENV=production`
    - `COACH_SECRET_KEY=...`
+   - `COACH_PUSH_CRON_SECRET=...`
    - `COACH_DATABASE_PATH=/data/coach.db`
    - `COACH_UPLOADS_DIR=/data/uploads`
 5. Health Check Path: `/health`.
@@ -126,5 +131,8 @@ COACH_CORS_ORIGINS=https://app.example.com
 
 - SQLite и один инстанс: не включай горизонтальное масштабирование.
 - Для нескольких инстансов или большой нагрузки нужен PostgreSQL.
-- Push-уведомления пока локальные; серверная отправка — следующий этап.
+- Push-напоминания отправляет GitHub Actions cron (`push-reminders.yml`)
+  через `POST /notifications/run` с секретом `COACH_PUSH_CRON_SECRET`:
+  машина Fly может спать, поэтому in-process планировщик не используется.
+  Настройка секрета и Firebase/FCM описана в `docs/PUSH_NOTIFICATIONS.md`.
 - HTTP разрешён только для локальной разработки. Публичный backend — только HTTPS.

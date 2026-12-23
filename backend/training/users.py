@@ -245,7 +245,23 @@ def delete_account(
             ensure_measurement_tables,
             ensure_nutrition_tables,
             ensure_progress_photo_tables,
+            ensure_push_notification_tables,
             ensure_workout_calendar_table,
+        )
+
+        # Push-устройства, настройки и журнал отправок.
+        ensure_push_notification_tables(connection)
+        connection.execute(
+            "DELETE FROM push_notification_log WHERE user_id = ?",
+            (user_id,)
+        )
+        connection.execute(
+            "DELETE FROM push_preferences WHERE user_id = ?",
+            (user_id,)
+        )
+        connection.execute(
+            "DELETE FROM push_devices WHERE user_id = ?",
+            (user_id,)
         )
 
         # Фото прогресса: запоминаем имена файлов, чтобы удалить их с диска.

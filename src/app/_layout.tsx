@@ -15,9 +15,9 @@ import { SafeAreaProvider } from 'react-native-safe-area-context'
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon'
 import AuthScreen from '@/components/auth-screen'
+import { NotificationSync } from '@/components/notification-sync'
 import { OfflineBanner } from '@/components/offline-banner'
 import { AppText } from '@/components/ui'
-import { WorkoutReminderSync } from '@/components/workout-reminder-sync'
 import {
   AuthProvider,
   useAuth,
@@ -84,7 +84,7 @@ function RootNavigator() {
         <AuthScreen onAuthenticated={setAuthenticatedUser} />
       ) : (
         <>
-          <WorkoutReminderSync />
+          <NotificationSync />
 
           <Stack
             screenOptions={{

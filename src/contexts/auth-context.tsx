@@ -17,6 +17,11 @@ import {
   logout as clearAuthToken,
   type CoachUser,
 } from '@/services/auth'
+import {
+  clearWorkoutReminders,
+  resetPushRegistrationCache,
+  unregisterPushDevice,
+} from '@/services/notifications'
 
 type AuthContextValue = {
   user: CoachUser | null
@@ -35,6 +40,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // 401 из любого запроса → выходим и показываем экран входа.
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      resetPushRegistrationCache()
       setUser(null)
       queryClient.clear()
     })
@@ -75,7 +81,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const setAuthenticatedUser = useCallback(
     (authenticatedUser: CoachUser) => {
-      // После смены аккаунта старые данные не должны оставаться в кэше.
+      // После смены аккаунта старые данные не должны оставаться в кэше,
+      // а устройство перепривяжется к новому пользователю.
+      resetPushRegistrationCache()
       queryClient.clear()
       setUser(authenticatedUser)
     },
@@ -83,6 +91,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   const signOut = useCallback(async () => {
+    // Отвязываем устройство, пока токен авторизации ещё действителен.
+    await unregisterPushDevice()
+    await clearWorkoutReminders()
     await clearAuthToken()
     queryClient.clear()
     setUser(null)

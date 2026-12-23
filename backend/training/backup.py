@@ -25,11 +25,12 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.responses import Response
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from training.auth import get_current_user
 from training.database import get_connection
 from training.measurements import sync_profile_weight, validate_measured_date
+from training.notifications import get_preferences_for_backup
 from training.profiles import (
     ALLOWED_IMAGE_TYPES as AVATAR_IMAGE_TYPES,
     AVATAR_DIR,
@@ -291,6 +292,29 @@ class BackupPhoto(BaseModel):
     created_at: str | None = Field(default=None, max_length=64)
 
 
+# Настройки push-напоминаний. Токены устройств в бэкап не попадают:
+# они привязаны к конкретному телефону и перепривязываются при входе.
+class BackupNotifications(BaseModel):
+    workouts_enabled: bool = False
+    water_enabled: bool = False
+    meals_enabled: bool = False
+    workout_reminder_hour: int = Field(default=9, ge=0, le=23)
+    water_start_hour: int = Field(default=10, ge=0, le=23)
+    water_end_hour: int = Field(default=20, ge=0, le=23)
+    water_interval_hours: int = Field(default=2, ge=1, le=8)
+    breakfast_hour: int = Field(default=9, ge=0, le=23)
+    lunch_hour: int = Field(default=13, ge=0, le=23)
+    dinner_hour: int = Field(default=19, ge=0, le=23)
+
+    @model_validator(mode="after")
+    def check_hours(self):
+        if self.water_start_hour > self.water_end_hour:
+            raise ValueError(
+                "Время начала напоминаний о воде должно быть раньше окончания"
+            )
+        return self
+
+
 class BackupDocument(BaseModel):
     format: str
     version: int
@@ -304,6 +328,7 @@ class BackupDocument(BaseModel):
     measurements: list[BackupMeasurement] = Field(default_factory=list)
     nutrition: BackupNutrition = Field(default_factory=BackupNutrition)
     progress_photos: list[BackupPhoto] = Field(default_factory=list)
+    notifications: BackupNotifications | None = None
 
 
 # ============================================
@@ -631,6 +656,7 @@ def build_backup_document(connection, user_id: int) -> dict:
             "meal_templates": meal_templates,
         },
         "progress_photos": progress_photos,
+        "notifications": get_preferences_for_backup(connection, user_id),
     }
 
 
@@ -1303,6 +1329,12 @@ def _delete_user_data(connection, user_id: int):
         "DELETE FROM progress_photos WHERE user_id = ?",
         (user_id,),
     )
+    # Настройки напоминаний восстановим из бэкапа, если они там есть.
+    # Push-устройства и журнал отправок не трогаем: они относятся к телефону.
+    connection.execute(
+        "DELETE FROM push_preferences WHERE user_id = ?",
+        (user_id,),
+    )
     connection.execute(
         """
         DELETE FROM workout_exercises
@@ -1438,6 +1470,48 @@ def _merge_profile(connection, user_id: int, profile: BackupProfile):
     )
 
 
+def _save_notification_preferences(
+    connection,
+    user_id: int,
+    preferences: BackupNotifications,
+):
+    connection.execute(
+        """
+        INSERT INTO push_preferences (
+            user_id, workouts_enabled, water_enabled, meals_enabled,
+            workout_reminder_hour, water_start_hour, water_end_hour,
+            water_interval_hours, breakfast_hour, lunch_hour, dinner_hour
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET
+            workouts_enabled = excluded.workouts_enabled,
+            water_enabled = excluded.water_enabled,
+            meals_enabled = excluded.meals_enabled,
+            workout_reminder_hour = excluded.workout_reminder_hour,
+            water_start_hour = excluded.water_start_hour,
+            water_end_hour = excluded.water_end_hour,
+            water_interval_hours = excluded.water_interval_hours,
+            breakfast_hour = excluded.breakfast_hour,
+            lunch_hour = excluded.lunch_hour,
+            dinner_hour = excluded.dinner_hour,
+            updated_at = CURRENT_TIMESTAMP
+        """,
+        (
+            user_id,
+            int(preferences.workouts_enabled),
+            int(preferences.water_enabled),
+            int(preferences.meals_enabled),
+            preferences.workout_reminder_hour,
+            preferences.water_start_hour,
+            preferences.water_end_hour,
+            preferences.water_interval_hours,
+            preferences.breakfast_hour,
+            preferences.lunch_hour,
+            preferences.dinner_hour,
+        ),
+    )
+
+
 def _import_document(
     connection,
     user_id: int,
@@ -1449,6 +1523,7 @@ def _import_document(
     counts = {
         "profile": 0,
         "avatar": 0,
+        "notification_settings": 0,
         "exercises": 0,
         "workout_programs": 0,
         "workout_days": 0,
@@ -1528,6 +1603,11 @@ def _import_document(
                 (user_id, avatar_url),
             )
             counts["avatar"] = 1
+
+    # 2a. Настройки push-напоминаний (если они есть в бэкапе).
+    if document.notifications is not None:
+        _save_notification_preferences(connection, user_id, document.notifications)
+        counts["notification_settings"] = 1
 
     # 3. Библиотека упражнений: в merge переиспользуем совпадающие.
     exercise_map: dict[int, int] = {}
