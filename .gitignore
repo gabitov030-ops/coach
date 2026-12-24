@@ -18,6 +18,9 @@ expo-env.d.ts
 *.p12
 *.key
 *.mobileprovision
+# Ключи сервисного аккаунта Firebase (FCM V1) — секреты, не коммитим.
+*firebase-adminsdk*.json
+firebase-service-account*.json
 
 # Metro
 .metro-health-check*
